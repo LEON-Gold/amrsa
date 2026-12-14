@@ -1,0 +1,44 @@
+// Talking to the server: JSON in and out, the session cookie goes by itself. Errors become Persian sentences.
+// Every call of the page goes through api() — the seam where demo mode swaps in the in-browser mock (ADR-017).
+import { DEMO } from "./config.js";
+const WORDS = {
+  bad_login: "نام کاربری یا رمز درست نیست", too_many: "تلاش زیاد بود؛ کمی بعد دوباره امتحان کن", login: "دوباره وارد شو",
+  not_allowed: "اجازه‌ی این کار را نداری", admin_only: "فقط مدیر سامانه", no_task: "این کار پیدا نشد یا دسترسی نداری",
+  bad_title: "عنوان را بنویس (تا ۲۰۰ حرف)", bad_assignees: "مسئول انجام را درست انتخاب کن", bad_due: "مهلت درست نیست", bad_remind: "زمان یادآوری درست نیست",
+  bad_username: "نام کاربری: ۳ تا ۳۲ حرف انگلیسی یا عدد", weak_password: "رمز دست‌کم ۸ حرف", username_taken: "این نام کاربری گرفته شده",
+  bad_name: "نام را بنویس", bad_role: "نقش درست نیست", bad_team: "تیم درست نیست", team_exists: "این تیم هست", bad_old: "رمز فعلی درست نیست",
+  keep_own_account: "حساب خودت را نمی‌توانی غیرفعال کنی", keep_own_admin: "مدیر بودن خودت را نمی‌توانی برداری",
+  bad_type: "این نوع فایل پذیرفته نیست (عکس، PDF، ورد، اکسل، پاورپوینت، متن، zip)", too_large: "فایل بزرگ‌تر از ۱۰ مگابایت است",
+  bad_comment: "متن نظر خالی است", bad_checklist: "متن مورد خالی است", too_many_files: "پیوست‌ها زیاد شده",
+  owner_only: "این کار فقط با مالک سامانه است", quota: "سهم فایل شما (۵۰۰ مگابایت) پر شده", busy: "سرور شلوغ است؛ چند ثانیه بعد امتحان کن",
+  bad_path: "نشانی درست نیست",
+  server: "خطای سرور؛ دوباره امتحان کن", offline: "اتصال برقرار نیست",
+};
+export const say = code => WORDS[code] || "کار انجام نشد";
+export class ApiError extends Error { constructor(status, code, data) { super(say(code)); this.status = status; this.code = code; this.data = data; } }
+
+let onLogout = () => {};
+export const whenLoggedOut = fn => { onLogout = fn; };
+
+// where a file opens: the server's guarded download, or (demo) the stored data URL
+export const fileHref = f => f.url || `/api/files/${f.id}`;
+
+let demo = null;   // js/demo/ is loaded only in demo mode, so the real app never ships its code path
+export async function api(path, { method = "GET", body, raw, headers = {} } = {}) {
+  if (DEMO) {
+    demo ??= (await import("./demo/server.js")).handle;
+    const { status, data } = await demo(path, { method, body, raw, headers });
+    if (status === 401 && path !== "/api/login") { onLogout(); throw new ApiError(401, "login"); }
+    if (status >= 400) throw new ApiError(status, data.error || "server", data);
+    return data;
+  }
+  let r;
+  try {
+    r = await fetch(path, { method, credentials: "same-origin", headers: raw ? headers : { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
+      body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
+  } catch { throw new ApiError(0, "offline"); }
+  const data = (r.headers.get("content-type") || "").includes("json") ? await r.json().catch(() => ({})) : {};
+  if (r.status === 401 && path !== "/api/login") { onLogout(); throw new ApiError(401, "login"); }
+  if (!r.ok) throw new ApiError(r.status, data.error || "server", data);
+  return data;
+}

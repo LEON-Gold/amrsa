@@ -1,0 +1,116 @@
+// One task: full text, status/progress, checklist, files, comments and the full change history (who, what, when).
+import { api, fileHref } from "../api.js";
+import { DEMO } from "../config.js";
+import { esc, $, $$, icon, avatar, toast, dialog, confirmBox } from "../ui.js";
+import { fmtDue, fmtLong, fmtTime, ago, fa } from "../jalali.js";
+import { state, setTitle, personName } from "../app.js";
+import { statusPill, wirePeople } from "./tasks.js";
+import { dueHtml, dueField } from "../datefield.js";
+
+const PRI = { low: "کم", normal: "عادی", high: "مهم" };
+const FIELD = { title: "عنوان", description: "شرح", priority: "اهمیت", due_at: "مهلت", remind_at: "یادآوری", progress: "پیشرفت" };
+const STATUS = { todo: "انجام نشده", doing: "در حال انجام", done: "انجام شده" };
+const size = n => n < 1024 * 1024 ? fa(Math.max(1, Math.round(n / 1024))) + " کیلوبایت" : fa((n / 1048576).toFixed(1)) + " مگابایت";
+
+function eventText(e) {
+  const d = e.data || {};
+  switch (e.kind) {
+    case "created": return "وظیفه را ساخت";
+    case "status": return `وضعیت را از «${STATUS[d.from]}» به «${STATUS[d.to]}» برد`;
+    case "edited": return Object.entries(d).map(([k, v]) => k === "due_at" ? `مهلت را ${v.to ? "به " + fmtDue(v.to) : "برداشت"}` : k === "progress" ? `پیشرفت را ${fa(v.to)}٪ کرد` : k === "priority" ? `اهمیت را «${PRI[v.to]}» کرد` : `${FIELD[k] || k} را عوض کرد`).join("؛ ");
+    case "assigned": return [d.added?.length ? "به " + d.added.map(id => esc(personName(id))).join("، ") + " سپرد" : "", d.removed?.length ? d.removed.map(id => esc(personName(id))).join("، ") + " را برداشت" : ""].filter(Boolean).join("؛ ");
+    case "comment": return "نظر نوشت";
+    case "checklist_add": return `مورد «${esc(d.text)}» را افزود`;
+    case "checklist_tick": return `مورد «${esc(d.text)}» را ${d.done ? "تیک زد" : "باز کرد"}`;
+    case "checklist_edit": return `مورد «${esc(d.from)}» را به «${esc(d.to)}» تغییر داد`;
+    case "checklist_remove": return `مورد «${esc(d.text)}» را حذف کرد`;
+    case "file_add": return `فایل «${esc(d.name)}» را پیوست کرد`;
+    case "file_remove": return `فایل «${esc(d.name)}» را برداشت`;
+    case "deleted": return "وظیفه را حذف کرد"; case "restored": return "وظیفه را برگرداند";
+    default: return esc(e.kind);
+  }
+}
+
+export async function taskView(page, id) {
+  const { task: t } = await api(`/api/tasks/${id}`);
+  setTitle("وظیفه", `<a class="btn ghost small" href="#/tasks">بازگشت به فهرست</a>`);
+  const feed = [...t.comment_list.map(c => ({ at: c.created_at, html: `${avatar(c.user_name, "s")}<div><b>${esc(c.user_name)}</b> <span class="dim">${ago(c.created_at)}</span><div class="body">${esc(c.body)}</div></div>` })),
+    ...t.events.filter(e => e.kind !== "comment").map(e => ({ at: e.at, html: `${avatar(e.user_name, "s")}<div class="ev"><b>${esc(e.user_name)}</b> ${eventText(e)} <span class="dim">· ${ago(e.at)}</span></div>` }))]
+    .sort((a, b) => a.at - b.at);
+  page.innerHTML = `<div class="detail">
+    <div class="grid-main">
+      <section class="card"><div class="card-b">
+        <div class="row">${statusPill(t.status)}${t.priority === "high" ? '<span class="pill high">مهم</span>' : ""}${t.overdue ? '<span class="pill late">دارای تأخیر</span>' : ""}</div>
+        <h2 class="task-title">${esc(t.title)}</h2>
+        ${t.description ? `<div class="desc">${esc(t.description)}</div>` : '<p class="dim">شرحی ندارد</p>'}
+        ${t.can.work ? `<div class="row act">
+          ${t.status !== "doing" && t.status !== "done" ? '<button class="btn" data-st="doing">شروع کار</button>' : ""}
+          ${t.status !== "done" ? `<button class="btn primary" data-st="done">${icon("check")} انجام شد</button>` : '<button class="btn" data-st="todo">برگرداندن به باز</button>'}
+          ${t.status !== "done" ? `<label class="dim prog-l">پیشرفت <select class="in small-in" id="prog">${[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(v => `<option value="${v}"${v === t.progress ? " selected" : ""}>${fa(v)}٪</option>`).join("")}</select></label>` : ""}
+        </div>` : ""}
+      </div></section>
+
+      <section class="card"><div class="card-h"><h2>چک‌لیست</h2><span class="dim">${fa(t.checklist_items.filter(c => c.done).length)} از ${fa(t.checklist_items.length)}</span></div><div class="card-b">
+        ${t.checklist_items.map(c => `<div class="check ${c.done ? "done" : ""}"><input type="checkbox" data-c="${c.id}" ${c.done ? "checked" : ""} ${t.can.work ? "" : "disabled"} aria-label="${esc(c.text)}"><span>${esc(c.text)}</span>${t.can.work ? `<button class="btn ghost small x" data-cdel="${c.id}" aria-label="حذف">${icon("x")}</button>` : ""}</div>`).join("") || '<div class="dim">موردی نیست</div>'}
+        ${t.can.work ? '<form class="row add-c" id="addc"><input class="in grow" name="text" maxlength="300" placeholder="مورد تازه…" aria-label="مورد تازه"><button class="btn small">افزودن</button></form>' : ""}
+      </div></section>
+
+      <section class="card"><div class="card-h"><h2>گفتگو و سابقه</h2></div><div class="card-b">
+        <ul class="feed">${feed.map(x => `<li>${x.html}</li>`).join("")}</ul>
+        <form id="cm" class="cm"><textarea class="in" name="body" rows="2" maxlength="5000" placeholder="نظر یا گزارش بنویس…" aria-label="نظر"></textarea><div class="row"><button class="btn primary small">ارسال</button></div></form>
+      </div></section>
+    </div>
+
+    <aside class="facts-col">
+      <section class="card"><div class="card-b"><dl class="facts">
+        <div><dt>مسئول انجام</dt><dd>${t.assignees.map(a => `<div class="who">${avatar(a.name, "s")}${esc(a.name)}</div>`).join("") || "—"}</dd></div>
+        <div><dt>مهلت</dt><dd>${t.due_at ? `${fmtLong(t.due_at)}${fmtTime(t.due_at) !== "۲۳:۵۹" ? "، ساعت " + fmtTime(t.due_at) : ""}` : "بدون مهلت"}</dd></div>
+        ${t.remind_at ? `<div><dt>یادآوری</dt><dd>${fmtDue(t.remind_at)}</dd></div>` : ""}
+        <div><dt>پیشرفت</dt><dd><progress class="prog" max="100" value="${t.progress}"></progress> ${fa(t.progress)}٪</dd></div>
+        <div><dt>ثبت‌کننده</dt><dd>${esc(t.created_by_name)} · ${ago(t.created_at)}</dd></div>
+        ${t.done_at ? `<div><dt>انجام شد</dt><dd>${ago(t.done_at)}</dd></div>` : ""}
+      </dl>
+      ${t.can.edit ? `<div class="row act"><button class="btn small" id="edit">ویرایش</button><button class="btn small danger" id="del">حذف</button></div>` : ""}</div></section>
+
+      <section class="card"><div class="card-h"><h2>پیوست‌ها</h2></div><div class="card-b">
+        <ul class="files">${t.files.map(f => `<li>${icon("clip")}<a href="${esc(fileHref(f))}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="dim">${size(f.size)}</span>${t.can.edit || f.uploaded_by === state.me.id ? `<button class="btn ghost small" data-fdel="${f.id}" aria-label="حذف فایل">${icon("x")}</button>` : ""}</li>`).join("") || '<li class="dim">فایلی نیست</li>'}</ul>
+        ${t.can.work ? `<label class="btn small">${icon("clip")} افزودن فایل<input type="file" id="file" hidden></label><div class="dim">${DEMO ? "نسخه نمایشی: تا ۲ مگابایت؛ عکس، PDF، متن" : "تا ۱۰ مگابایت: عکس، PDF، ورد، اکسل، پاورپوینت"}</div>` : ""}
+      </div></section>
+    </aside></div>`;
+
+  const again = () => taskView(page, id), act = fn => async (...a) => { try { await fn(...a); again(); } catch (x) { toast(x.message); } };
+  $$("[data-st]", page).forEach(b => b.addEventListener("click", act(() => api(`/api/tasks/${id}`, { method: "PATCH", body: { status: b.dataset.st } }))));
+  $("#prog", page)?.addEventListener("change", act(e => api(`/api/tasks/${id}`, { method: "PATCH", body: { progress: +e.target.value } })));
+  $$("[data-c]", page).forEach(c => c.addEventListener("change", act(() => api(`/api/tasks/${id}/checklist/${c.dataset.c}`, { method: "PATCH", body: { done: c.checked } }))));
+  $$("[data-cdel]", page).forEach(b => b.addEventListener("click", act(() => api(`/api/tasks/${id}/checklist/${b.dataset.cdel}`, { method: "DELETE" }))));
+  $("#addc", page)?.addEventListener("submit", act(e => { e.preventDefault(); const v = e.target.text.value.trim(); if (v) return api(`/api/tasks/${id}/checklist`, { method: "POST", body: { text: v } }); }));
+  $("#cm", page).addEventListener("submit", act(e => { e.preventDefault(); const v = e.target.body.value.trim(); if (!v) throw new Error("متن نظر خالی است"); return api(`/api/tasks/${id}/comments`, { method: "POST", body: { body: v } }); }));
+  $("#file", page)?.addEventListener("change", act(async e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (f.size > 10 << 20) throw new Error("فایل بزرگ‌تر از ۱۰ مگابایت است");
+    toast("در حال بارگذاری…");
+    await api(`/api/tasks/${id}/files`, { method: "POST", raw: f, headers: { "Content-Type": f.type || "application/octet-stream", "X-File-Name": encodeURIComponent(f.name) } });
+  }));
+  $$("[data-fdel]", page).forEach(b => b.addEventListener("click", act(async () => { if (await confirmBox("حذف فایل", "این فایل از وظیفه برداشته شود؟", "حذف")) await api(`/api/files/${b.dataset.fdel}`, { method: "DELETE" }); })));
+  $("#del", page)?.addEventListener("click", async () => {
+    if (!await confirmBox("حذف وظیفه", "این وظیفه حذف شود؟ (سابقه‌اش می‌ماند و قابل برگشت است)", "حذف")) return;
+    try { await api(`/api/tasks/${id}`, { method: "DELETE" }); toast("حذف شد"); location.hash = "#/tasks"; } catch (x) { toast(x.message); }
+  });
+  $("#edit", page)?.addEventListener("click", () => editTask(t, again));
+}
+
+function editTask(t, after) {
+  let getDue, getPeople;
+  dialog({ title: "ویرایش وظیفه", ok: "ذخیره",
+    body: `<label class="f">عنوان</label><input class="in" name="title" maxlength="200" value="${esc(t.title)}">
+      <label class="f">شرح کامل</label><textarea class="in" name="description" maxlength="20000">${esc(t.description)}</textarea>
+      <label class="f">مسئول انجام</label><div class="people" role="group">${state.people.map(p => `<button type="button" class="chip ${t.assignees.some(a => a.id === p.id) ? "on" : ""}" data-person="${p.id}">${p.id === state.me.id ? "خودم" : esc(p.name)}</button>`).join("")}</div>
+      <label class="f">مهلت</label>${dueHtml("due", t.due_at)}
+      <label class="f">اهمیت</label><select class="in" name="priority">${Object.entries(PRI).map(([k, v]) => `<option value="${k}"${k === t.priority ? " selected" : ""}>${v}</option>`).join("")}</select>`,
+    onOpen: d => { getDue = dueField(d, "due", t.due_at); getPeople = wirePeople(d); },
+    onOk: async f => {
+      const assignees = getPeople(); if (!assignees.length) return "دست‌کم یک نفر را برای انجام انتخاب کن";
+      await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { title: f.title.value, description: f.description.value, assignees, due_at: getDue(), priority: f.priority.value } });
+      toast("ذخیره شد"); after();
+    } });
+}

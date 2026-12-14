@@ -1,0 +1,2 @@
+{ "name": "اَمرسا · سام آرای افق", "short_name": "اَمرسا", "lang": "fa", "dir": "rtl", "start_url": "/", "display": "standalone",
+  "background_color": "#f4f2ec", "theme_color": "#17202a", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
