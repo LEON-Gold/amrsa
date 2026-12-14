@@ -1,7 +1,7 @@
 // Dashboard: hello + date; three cards (today / overdue / follow-up from others); my lists; team status for managers
 // and the CEO (the CEO also sees every team at a glance).
 import { api } from "../api.js";
-import { esc, $$, avatar } from "../ui.js";
+import { esc, $$, avatar, icon } from "../ui.js";
 import { fmtLong, fmtDue, fa } from "../jalali.js";
 import { state, setTitle, counts } from "../app.js";
 import { newTask } from "./tasks.js";
@@ -19,7 +19,8 @@ export async function dashboardView(page) {
   const followLabel = state.me.role === "secretary" ? "پیگیری کارهای مدیرعامل" : "قابل پیگیری از دیگران";
   page.innerHTML = `
     <div class="dash-hello"><div><h2>${hello()}، ${esc(state.me.name.split(" ")[0])}</h2><p>${fmtLong(d.now)}</p></div>
-      <p class="dim">${c.done_today ? `امروز ${fa(c.done_today)} کار را تمام کرده‌ای` : "امروز هنوز کاری تمام نشده"}</p></div>
+      <div class="dash-side"><p class="dim">${c.done_today ? `امروز ${fa(c.done_today)} کار را تمام کرده‌ای` : "امروز هنوز کاری تمام نشده"}</p>
+        <a href="#/chat" class="chat-unread"${state.chatUnread ? "" : " hidden"}>${icon("chat")}<span><b id="dash-chat">${fa(state.chatUnread || 0)}</b> پیام نخوانده</span></a></div></div>
     <div class="stats">
       <a class="card stat today" href="#/tasks?view=mine&group=today"><span class="n">${fa(c.today)}</span><span class="l">کارهای امروز من</span><span class="s">مهلتشان تا آخر امروز است</span></a>
       <a class="card stat late" href="#/tasks?view=mine&group=late"><span class="n">${fa(c.overdue)}</span><span class="l">دارای تأخیر</span><span class="s">مهلتشان گذشته و تمام نشده‌اند</span></a>

@@ -2,6 +2,7 @@
 // as app/server (visibility ADR-006, follow-up ADR-019, edit rights, owner-only roles ADR-021); the data lives in localStorage
 // and is made up. test/contract.test.mjs keeps the shapes equal to the real server.
 import { seed } from "./seed.js";
+import { seedChat } from "./seed-chat.js";
 
 const KEY = "amrsa-demo-v1", SKEY = "amrsa-demo-session";
 const TEHRAN = 3.5 * 3600e3, dayStart = t => Math.floor((t + TEHRAN) / 864e5) * 864e5 - TEHRAN;
@@ -10,7 +11,8 @@ const OWNER_ROLES = ["ceo", "secretary", "manager"];
 const MAX_FILE = 2 << 20;   // localStorage is small: 2 MB per file in the demo (10 MB on the real server)
 
 let db = null;
-const load = () => { if (db) return db; try { db = JSON.parse(localStorage.getItem(KEY)); } catch {} if (!db?.users) { db = seed(Date.now()); save(); } return db; };
+// read from localStorage on every call: other tabs of this browser may have changed it
+const load = () => { try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; } if (!db?.users) { db = seed(Date.now()); } if (!db.convs) { seedChat(db, Date.now()); save(); } return db; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { throw err(413, "too_large"); } };
 export const resetDemo = () => { localStorage.removeItem(KEY); localStorage.removeItem(SKEY); db = null; };
 
@@ -108,7 +110,7 @@ on("POST", "/api/admin/users", ({ me, body: b }) => { admin(me);
   if (team_id != null && !db.teams.some(t => t.id === team_id)) fail(400, "bad_team");
   if (db.users.some(u => u.username === username)) fail(409, "username_taken");
   const u = { id: next("users"), username, name, password: b.password, role, team_id, is_admin: b.is_admin ? 1 : 0, is_owner: 0, active: 1, last_seen: null, created_at: Date.now() };
-  db.users.push(u); return [201, { user: pub(u) }];
+  db.users.push(u); syncChat(); return [201, { user: pub(u) }];
 });
 on("PATCH", "/api/admin/users/:id", ({ me, body: b, p }) => { admin(me);
   const u = user(int(p.id)) || fail(404, "no_user");
@@ -122,16 +124,16 @@ on("PATCH", "/api/admin/users/:id", ({ me, body: b, p }) => { admin(me);
   if (b.is_admin !== undefined) { if (u.id === me.id && !b.is_admin) fail(400, "keep_own_admin"); set.is_admin = b.is_admin ? 1 : 0; }
   if (b.active !== undefined) { if (u.id === me.id && !b.active) fail(400, "keep_own_account"); set.active = b.active ? 1 : 0; }
   if (typeof b.password === "string" && b.password) { if (latin(b.password).length < 8) fail(400, "weak_password"); set.password = b.password; }
-  Object.assign(u, set); return { user: pub(u) };
+  Object.assign(u, set); if ("team_id" in set || "active" in set) syncChat(); return { user: pub(u) };
 });
 on("POST", "/api/admin/teams", ({ me, body }) => { admin(me);
   const name = str(body.name, 60, "bad_name"); if (db.teams.some(t => t.name === name)) fail(409, "team_exists");
-  const t = { id: next("teams"), name, created_at: Date.now() }; db.teams.push(t); return [201, { team: { id: t.id, name } }];
+  const t = { id: next("teams"), name, created_at: Date.now() }; db.teams.push(t); syncChat(); return [201, { team: { id: t.id, name } }];
 });
 on("PATCH", "/api/admin/teams/:id", ({ me, body, p }) => { admin(me);
   const t = db.teams.find(x => x.id === int(p.id)) || fail(404, "no_team"), name = str(body.name, 60, "bad_name");
   if (db.teams.some(x => x.name === name && x.id !== t.id)) fail(409, "team_exists");
-  t.name = name; return { team: { id: t.id, name } };
+  t.name = name; syncChat(); return { team: { id: t.id, name } };
 });
 
 on("GET", "/api/tasks", ({ me, q }) => {
@@ -221,6 +223,180 @@ on("GET", "/api/notifications", ({ me }) => { const mine = db.notes.filter(n => 
 on("POST", "/api/notifications/read", ({ me, body }) => { const ids = body.all ? null : new Set((Array.isArray(body.ids) ? body.ids : []).map(Number));
   for (const n of db.notes) if (n.user_id === me.id && !n.read_at && (!ids || ids.has(n.id))) n.read_at = Date.now(); return { ok: true }; });
 
+// ---- chat: the same rules as server/chat.mjs (members only, groups by CEO/manager, team groups, «اطلاعیه‌ها» CEO only) ----
+const MAX_GROUP = 50, EDIT_WINDOW = 24 * 3600e3;
+// team groups and «اطلاعیه‌ها» follow teams and accounts (like syncChat on the server)
+function syncChat() {
+  const now = Date.now();
+  for (const t of db.teams) { const c = db.convs.find(x => x.kind === "team" && x.team_id === t.id);
+    if (c) c.title = t.name; else db.convs.push({ id: next("convs"), kind: "team", title: t.name, team_id: t.id, direct_key: null, created_by: null, created_at: now, last_message_id: 0, last_message_at: null }); }
+  const want = new Set();
+  for (const u of db.users.filter(u => u.active)) for (const c of db.convs) if ((c.kind === "team" && c.team_id === u.team_id) || c.kind === "announce") want.add(c.id + ":" + u.id);
+  const synced = c => c && (c.kind === "team" || c.kind === "announce");
+  db.members = db.members.filter(m => m.source !== "team" || !synced(convOf(m.conversation_id)) || want.has(m.conversation_id + ":" + m.user_id));
+  for (const k of want) { const [cid, uid] = k.split(":").map(Number); if (!memberOf(uid, cid)) db.members.push({ conversation_id: cid, user_id: uid, role: "member", source: "team", joined_at: now, last_read_id: 0, last_read_at: null, muted: 0 }); }
+}
+const convOf = id => db.convs.find(c => c.id === id);
+const memberOf = (uid, cid) => db.members.find(m => m.conversation_id === cid && m.user_id === uid);
+const mineConv = (me, cid) => { const c = convOf(cid); if (!c || !memberOf(me.id, cid)) fail(404, "no_conversation"); return c; };
+const memberIdsOf = cid => db.members.filter(m => m.conversation_id === cid).map(m => m.user_id);
+const chatAdmin = (me, c) => c.kind === "group" ? memberOf(me.id, c.id)?.role === "admin"
+  : c.kind === "team" ? me.role === "ceo" || (me.role === "manager" && me.team_id === c.team_id) : c.kind === "announce" ? me.role === "ceo" : false;
+const canPost = (me, c) => c.kind !== "announce" || me.role === "ceo";
+// live in the demo: this tab and the other tabs of this browser (all signed in as the same person)
+const chan = typeof window !== "undefined" && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("amrsa-demo") : null;   // browser only (Node has one too and it would keep a test alive)
+// events wait until the change is saved: a page that reacts at once must read the new state, not the old one
+let pending = [];
+const emit = (to, type, data) => { const me = meNow(); if (me && to.includes(me.id)) pending.push({ type, data }); };
+const flush = () => { const evs = pending; pending = [];
+  for (const ev of evs) {   // the channel also reaches this tab (another BroadcastChannel object), so only one of the two
+    if (chan) chan.postMessage(ev);
+    else if (typeof dispatchEvent === "function" && typeof CustomEvent === "function") dispatchEvent(new CustomEvent("amrsa:demo", { detail: ev }));
+  } };
+const live = (cid, data, extra = []) => emit([...memberIdsOf(cid), ...extra], "chat", { conversation_id: cid, ...data });
+const fileOf = mid => db.files.find(f => f.message_id === mid);
+const messageRow = m => { const f = fileOf(m.id);
+  return { id: m.id, conversation_id: m.conversation_id, user_id: m.user_id, user_name: m.user_id ? nameOf(m.user_id) : null, kind: m.kind,
+    body: m.deleted_at ? "" : m.body, reply_to: m.reply_to, created_at: m.created_at, edited_at: m.edited_at, deleted: !!m.deleted_at,
+    file: f && !m.deleted_at ? { id: f.id, name: f.name, type: f.type, size: f.size, url: f.url } : null }; };
+function addMessage(c, uid, kind, body, replyTo = null) {
+  const now = Date.now(), m = { id: next("messages"), conversation_id: c.id, user_id: uid, kind, body, reply_to: replyTo, created_at: now, edited_at: null, deleted_at: null };
+  db.messages.push(m); c.last_message_id = m.id; c.last_message_at = now;
+  const mm = uid && memberOf(uid, c.id); if (mm) { mm.last_read_id = m.id; mm.last_read_at = now; }
+  return m;
+}
+const sys = (c, text) => addMessage(c, null, "system", text);
+function summary(me, c) {
+  const m = memberOf(me.id, c.id), others = db.members.filter(x => x.conversation_id === c.id && x.user_id !== me.id).map(x => user(x.user_id)).filter(Boolean)
+    .map(u => ({ id: u.id, name: u.name, last_seen: u.last_seen }));
+  const last = c.last_message_id ? db.messages.find(x => x.id === c.last_message_id) : null;
+  const unread = db.messages.filter(x => x.conversation_id === c.id && x.id > m.last_read_id && x.kind !== "system" && !x.deleted_at && x.user_id !== me.id && x.user_id != null).length;
+  return { id: c.id, kind: c.kind, team_id: c.team_id, title: c.kind === "direct" ? (others[0]?.name ?? "—") : c.title, with: c.kind === "direct" ? others[0] ?? null : null,
+    members: others.length + 1, last: last ? messageRow(last) : null, last_message_at: c.last_message_at, unread, muted: !!m.muted,
+    can: { post: canPost(me, c), admin: chatAdmin(me, c), leave: c.kind === "group" } };
+}
+const chatUsers = ids => { if (!Array.isArray(ids) || ids.length > MAX_GROUP) fail(400, "bad_members");
+  const out = [...new Set(ids.map(x => int(x, "bad_members")))]; for (const id of out) if (!user(id)?.active) fail(400, "bad_members"); return out; };
+
+on("GET", "/api/chat/conversations", ({ me }) => {
+  const list = db.convs.filter(c => memberOf(me.id, c.id)).sort((a, b) => (b.last_message_at ?? b.created_at) - (a.last_message_at ?? a.created_at) || b.id - a.id).map(c => summary(me, c));
+  return { conversations: list, unread: list.reduce((n, c) => n + (c.muted ? 0 : c.unread), 0) };
+});
+on("POST", "/api/chat/direct", ({ me, body }) => {
+  const other = int(body.user_id, "bad_user"); if (other === me.id || !user(other)?.active) fail(400, "bad_user");
+  const key = [me.id, other].sort((a, b) => a - b).join(":");
+  let c = db.convs.find(x => x.direct_key === key);
+  if (c) return { conversation: summary(me, c) };
+  c = { id: next("convs"), kind: "direct", title: null, team_id: null, direct_key: key, created_by: me.id, created_at: Date.now(), last_message_id: 0, last_message_at: null };
+  db.convs.push(c);
+  for (const u of [me.id, other]) db.members.push({ conversation_id: c.id, user_id: u, role: "member", source: "manual", joined_at: Date.now(), last_read_id: 0, last_read_at: null, muted: 0 });
+  return [201, { conversation: summary(me, c) }];
+});
+on("POST", "/api/chat/groups", ({ me, body }) => {
+  if (me.role !== "ceo" && me.role !== "manager") fail(403, "not_allowed");
+  const title = str(body.title, 80, "bad_title"), people = chatUsers(body.members ?? []).filter(u => u !== me.id);
+  if (people.length + 1 > MAX_GROUP) fail(400, "bad_members");
+  const c = { id: next("convs"), kind: "group", title, team_id: null, direct_key: null, created_by: me.id, created_at: Date.now(), last_message_id: 0, last_message_at: null };
+  db.convs.push(c);
+  db.members.push({ conversation_id: c.id, user_id: me.id, role: "admin", source: "manual", joined_at: Date.now(), last_read_id: 0, last_read_at: null, muted: 0 });
+  for (const u of people) db.members.push({ conversation_id: c.id, user_id: u, role: "member", source: "manual", joined_at: Date.now(), last_read_id: 0, last_read_at: null, muted: 0 });
+  sys(c, `${me.name} گروه «${title}» را ساخت`); live(c.id, { type: "conversation" });
+  return [201, { conversation: summary(me, c) }];
+});
+on("PATCH", "/api/chat/conversations/:id", ({ me, body, p }) => {
+  const c = mineConv(me, int(p.id)), title = str(body.title, 80, "bad_title");
+  if (c.kind !== "group" || !chatAdmin(me, c)) fail(403, "not_allowed");
+  c.title = title; sys(c, `${me.name} نام گروه را «${title}» کرد`); live(c.id, { type: "conversation" });
+  return { conversation: summary(me, c) };
+});
+on("POST", "/api/chat/conversations/:id/members", ({ me, body, p }) => {
+  const c = mineConv(me, int(p.id));
+  if (!["group", "team"].includes(c.kind)) fail(400, "bad_kind");
+  if (!chatAdmin(me, c)) fail(403, "not_allowed");
+  const add = chatUsers(body.add ?? []), remove = (Array.isArray(body.remove) ? body.remove : []).map(x => int(x, "bad_members")), removed = [];
+  for (const u of add) if (!memberOf(u, c.id)) { db.members.push({ conversation_id: c.id, user_id: u, role: "member", source: "manual", joined_at: Date.now(), last_read_id: 0, last_read_at: null, muted: 0 }); sys(c, `${me.name}، ${nameOf(u)} را به گفتگو افزود`); }
+  if (memberIdsOf(c.id).length > MAX_GROUP) fail(400, "bad_members");
+  for (const u of remove) { const m = memberOf(u, c.id); if (!m) continue;
+    if (c.kind === "team" && m.source === "team") fail(400, "team_member"); if (u === me.id) fail(400, "use_leave");
+    db.members = db.members.filter(x => x !== m); sys(c, `${me.name}، ${nameOf(u)} را از گفتگو برداشت`); removed.push(u); }
+  live(c.id, { type: "conversation" }, removed);
+  return { conversation: summary(me, c) };
+});
+on("POST", "/api/chat/conversations/:id/leave", ({ me, p }) => {
+  const c = mineConv(me, int(p.id)); if (c.kind !== "group") fail(400, "bad_kind");
+  db.members = db.members.filter(x => !(x.conversation_id === c.id && x.user_id === me.id));
+  const rest = db.members.filter(x => x.conversation_id === c.id);
+  if (rest.length && !rest.some(x => x.role === "admin")) rest.sort((a, b) => a.joined_at - b.joined_at || a.user_id - b.user_id)[0].role = "admin";
+  sys(c, `${me.name} از گفتگو بیرون رفت`);
+  return { ok: true };
+});
+on("GET", "/api/chat/conversations/:id/messages", ({ me, p, q }) => {
+  const c = mineConv(me, int(p.id)), limit = Math.min(100, Math.max(1, Number(q.get("limit")) || 50));
+  const all = db.messages.filter(m => m.conversation_id === c.id).sort((a, b) => a.id - b.id);
+  let rows;
+  if (q.get("after")) { const a = int(q.get("after")); rows = all.filter(m => m.id > a).slice(0, limit); }
+  else { const b = q.get("before") ? int(q.get("before")) : Infinity; rows = all.filter(m => m.id < b).slice(-limit); }
+  const reads = db.members.filter(m => m.conversation_id === c.id).map(m => ({ user_id: m.user_id, name: nameOf(m.user_id), last_read_id: m.last_read_id, last_read_at: m.last_read_at }));
+  return { conversation: summary(me, c), messages: rows.map(messageRow), reads, more: rows.length === limit };
+});
+on("POST", "/api/chat/conversations/:id/messages", ({ me, body, p }) => {
+  const c = mineConv(me, int(p.id)); if (!canPost(me, c)) fail(403, "announce_ceo_only");
+  const text = str(body.body, 5000, "bad_message");
+  let replyTo = null; if (body.reply_to != null) { replyTo = int(body.reply_to, "bad_reply"); if (!db.messages.some(m => m.id === replyTo && m.conversation_id === c.id)) fail(400, "bad_reply"); }
+  const m = messageRow(addMessage(c, me.id, "text", text, replyTo));
+  live(c.id, { type: "message", message: m }); colleague(me, c);
+  return [201, { message: m }];
+});
+on("POST", "/api/chat/conversations/:id/files", async ({ me, raw, headers, p }) => {
+  const c = mineConv(me, int(p.id)); if (!canPost(me, c)) fail(403, "announce_ceo_only");
+  const type = String(headers["Content-Type"] || raw?.type || "").split(";")[0].trim().toLowerCase();
+  if (!/^(image\/(jpeg|png|gif|webp)|application\/pdf|text\/plain)$/.test(type)) fail(415, "bad_type");
+  let name; try { name = decodeURIComponent(String(headers["X-File-Name"] || "")); } catch { fail(400, "bad_name"); }
+  name = name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 150); if (!name) fail(400, "bad_name");
+  if (!raw?.size) fail(400, "empty"); if (raw.size > MAX_FILE) fail(413, "too_large");
+  const url = await readFile(raw);
+  const msg = addMessage(c, me.id, "file", name);
+  db.files.push({ id: next("files"), task_id: null, message_id: msg.id, name, type, size: raw.size, url, uploaded_by: me.id, created_at: Date.now() });
+  const m = messageRow(msg); live(c.id, { type: "message", message: m });
+  return [201, { message: m }];
+});
+on("PATCH", "/api/chat/messages/:id", ({ me, body, p }) => {
+  const m = db.messages.find(x => x.id === int(p.id)) || fail(404, "no_message"); mineConv(me, m.conversation_id);
+  if (m.user_id !== me.id || m.kind !== "text" || m.deleted_at) fail(403, "not_allowed");
+  if (Date.now() - m.created_at > EDIT_WINDOW) fail(403, "edit_too_late");
+  m.body = str(body.body, 5000, "bad_message"); m.edited_at = Date.now();
+  const out = messageRow(m); live(m.conversation_id, { type: "edit", message: out }); return { message: out };
+});
+on("DELETE", "/api/chat/messages/:id", ({ me, p }) => {
+  const m = db.messages.find(x => x.id === int(p.id)) || fail(404, "no_message"), c = mineConv(me, m.conversation_id);
+  if (m.kind === "system" || m.deleted_at) fail(400, "not_allowed");
+  if (m.user_id !== me.id && !chatAdmin(me, c)) fail(403, "not_allowed");
+  m.deleted_at = Date.now(); m.body = ""; db.files = db.files.filter(f => f.message_id !== m.id);
+  const out = messageRow(m); live(m.conversation_id, { type: "delete", message: out }); return { message: out };
+});
+on("POST", "/api/chat/conversations/:id/read", ({ me, body, p }) => {
+  const c = mineConv(me, int(p.id)), m = memberOf(me.id, c.id), upTo = int(body.up_to, "bad_id");
+  const to = Math.max(m.last_read_id, Math.min(upTo, c.last_message_id));
+  if (to !== m.last_read_id) { m.last_read_id = to; m.last_read_at = Date.now(); live(c.id, { type: "read", user_id: me.id, up_to: to }); }
+  return { last_read_id: to };
+});
+on("GET", "/api/chat/messages/:id/seen", ({ me, p }) => {
+  const m = db.messages.find(x => x.id === int(p.id)) || fail(404, "no_message"); mineConv(me, m.conversation_id);
+  const seen = db.members.filter(x => x.conversation_id === m.conversation_id && x.last_read_id >= m.id && x.user_id !== m.user_id)
+    .sort((a, b) => (a.last_read_at ?? 0) - (b.last_read_at ?? 0)).map(x => ({ user_id: x.user_id, name: nameOf(x.user_id), last_read_at: x.last_read_at }));
+  return { seen, total: memberIdsOf(m.conversation_id).filter(u => u !== m.user_id).length };
+});
+
+// the demo's scripted colleague: in a direct chat the other person reads your message, then answers (browser only)
+const REPLIES = ["دریافت شد، رسیدگی می‌کنم.", "باشه، تا آخر وقت خبر می‌دهم.", "ممنون، دیدم."];
+function colleague(me, c) {
+  if (c.kind !== "direct" || typeof window === "undefined") return;
+  const other = memberIdsOf(c.id).find(u => u !== me.id); if (!other) return;
+  const act = (ms, fn) => setTimeout(() => { db = null; load(); const cc = convOf(c.id); if (!cc) return; fn(cc); save(); flush(); }, ms);
+  act(1500, cc => { const m = memberOf(other, cc.id); if (!m) return; m.last_read_id = cc.last_message_id; m.last_read_at = Date.now(); live(cc.id, { type: "read", user_id: other, up_to: cc.last_message_id }); });
+  act(3500, cc => { const m = messageRow(addMessage(cc, other, "text", REPLIES[cc.last_message_id % REPLIES.length])); live(cc.id, { type: "message", message: m }); });
+}
+
 on("GET", "/api/dashboard", ({ me }) => {
   const now = Date.now(), d0 = dayStart(now), d1 = d0 + 864e5;
   const brief = t => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, due_at: t.due_at, created_by_name: nameOf(t.created_by), assignees: assignees(t).map(id => ({ id, name: nameOf(id) })) });
@@ -260,11 +436,11 @@ export async function handle(path, { method = "GET", body, raw, headers = {} } =
     remind();
     const out = await hit.r.fn({ me, body: body ?? {}, raw, headers, p: hit.p, q: url.searchParams });
     if (me) me.last_seen = Date.now();
-    save();
+    save(); flush();
     const [status, data] = Array.isArray(out) ? out : [200, out];
     return { status, data };
   } catch (e) {
-    db = null;   // drop half-done changes: reload the last saved state, like a rolled-back transaction
+    db = null; pending = [];   // drop half-done changes (and their events): reload the last saved state, like a rolled-back transaction
     if (e instanceof Fail) return { status: e.status, data: e.data };
     console.error(e); return { status: 500, data: { error: "server" } };
   }

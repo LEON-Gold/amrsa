@@ -12,6 +12,7 @@ import { dashboardView } from "./views/dashboard.js";
 import { tasksView } from "./views/tasks.js";
 import { taskView } from "./views/task.js";
 import { usersView } from "./views/users.js";
+import { chatView } from "./views/chat.js";
 
 export const APP_NAME = "اَمرسا";
 export const ROLE_NAMES = { ceo: "مدیرعامل", manager: "مدیر", secretary: "منشی", member: "کارمند" };
@@ -47,6 +48,7 @@ whenLoggedOut(() => { stopLive(); state.me = null; loginScreen("نشست تما�
 const NAV = () => [
   ["#/", "home", "داشبورد"],
   ["#/tasks", "tasks", "وظایف"],
+  ["#/chat", "chat", "گفتگو"],
   ...(state.me.is_admin ? [["#/users", "users", "کاربران"]] : []),
 ];
 function shell() {
@@ -54,7 +56,7 @@ function shell() {
   root.innerHTML = `<div class="shell">
     <aside class="side" aria-label="منو">
       <div class="brand"><div class="brand-mark">ا</div><div><div class="brand-name">${APP_NAME} ${demoBadge()}</div><div class="brand-sub">سام آرای افق</div></div></div>
-      <nav class="nav">${NAV().map(([h, i, t]) => `<a href="${h}" data-nav="${h}">${icon(i)}<span>${t}</span>${i === "tasks" ? '<span class="count" id="navcount" hidden></span>' : ""}</a>`).join("")}</nav>
+      <nav class="nav">${NAV().map(([h, i, t]) => `<a href="${h}" data-nav="${h}">${icon(i)}<span>${t}</span>${i === "tasks" ? '<span class="count" id="navcount" hidden></span>' : i === "chat" ? '<span class="count" id="chatcount" hidden></span>' : ""}</a>`).join("")}</nav>
       <div class="side-foot"><div class="me-chip">${avatar(me.name)}<div><b>${esc(me.name)}</b><span>${ROLE_NAMES[me.role]}${state.team ? " · " + esc(state.team.name) : ""}</span></div></div>
         <button id="pw">تغییر رمز</button><button id="out">خروج</button>${DEMO ? '<button id="reset">از نو (داده‌ی نمایشی)</button>' : ""}</div>
     </aside>
@@ -101,6 +103,13 @@ async function toggleNotes() {
 // ---------- router ----------
 export function setTitle(t, extra = "") { $("#title").textContent = t; $("#topx").innerHTML = extra; document.title = `${t} · ${APP_NAME}`; }
 export async function loadPeople() { const r = await api("/api/people"); state.people = r.people; state.teams = r.teams; }
+// unread chat messages: the nav badge (and the dashboard reads state.chatUnread)
+export async function refreshChat() {
+  try { const r = await api("/api/chat/conversations"); state.chatUnread = r.unread; } catch { return; }
+  const c = $("#chatcount"); if (c) { c.hidden = !state.chatUnread; c.textContent = Number(state.chatUnread).toLocaleString("fa-IR"); }
+  const d = $("#dash-chat"); if (d) { d.textContent = Number(state.chatUnread).toLocaleString("fa-IR"); d.closest("a").hidden = !state.chatUnread; }
+}
+addEventListener("amrsa:chat-unread", () => refreshChat());
 export const counts = n => { const c = $("#navcount"); if (c) { c.hidden = !n; c.textContent = Number(n).toLocaleString("fa-IR"); } };
 
 // live = a refresh because something changed elsewhere: keep the scroll place
@@ -114,6 +123,7 @@ async function route(live) {
     const m = path.match(/^\/task\/(\d+)$/);
     if (m) await taskView(page, +m[1]);
     else if (path === "/tasks") await tasksView(page, q);
+    else if (path === "/chat" || path.startsWith("/chat/")) await chatView(page, +(path.split("/")[2] || 0) || null);
     else if (path === "/users" && state.me.is_admin) await usersView(page);
     else await dashboardView(page);
   } catch (e) { if (e.status !== 401) page.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
@@ -124,14 +134,17 @@ async function boot() {
   try { const r = await api("/api/me"); state.me = r.user; state.team = r.team; }
   catch (e) { if (e.status === 401 || !state.me) return loginScreen(e.status === 401 ? "" : e.message); }
   await loadPeople();
-  shell(); route(); refreshNotes(); startLive();
+  shell(); route(); refreshNotes(); refreshChat(); startLive();
 }
 addEventListener("hashchange", () => route());
+let chatT;
 // something changed elsewhere: the bell always; the page only if it shows that thing and nobody is typing or in a dialog
 onChange(({ type, data }) => {
   if (!state.me) return;
   refreshNotes();
-  if (type === "note" || type === "tick") return;
+  if (type === "chat" || type === "sync") { clearTimeout(chatT); chatT = setTimeout(refreshChat, 300); }
+  if (type === "note" || type === "tick" || type === "chat") return;   // the chat screen applies its own events
+  if (location.hash.startsWith("#/chat")) return;
   const busy = document.querySelector("dialog[open]") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
   const m = location.hash.match(/^#\/task\/(\d+)/);
   if (!busy && (!m || type === "sync" || +m[1] === data.id)) route(true);
