@@ -67,8 +67,13 @@ function peopleHtml(selected) {
   const teamName = id => (state.teams.find(t => t.id === id) || {}).name || "بدون تیم";
   return `<div class="people" role="group" aria-label="مسئول انجام">${state.people.map(p => `<button type="button" class="chip ${selected.includes(p.id) ? "on" : ""}" data-person="${p.id}" title="${esc(teamName(p.team_id))} · ${ROLE_NAMES[p.role]}">${p.id === state.me.id ? "خودم" : esc(p.name)}</button>`).join("")}</div>`;
 }
-export function wirePeople(root) {
-  $$("[data-person]", root).forEach(c => c.addEventListener("click", () => c.classList.toggle("on")));
+export function wirePeople(root, { replaceDefault = false } = {}) {
+  let touched = false;   // new task: «خودم» is only a default — the first other person picked replaces it (PHONE-QA 2)
+  $$("[data-person]", root).forEach(c => c.addEventListener("click", () => {
+    const me = root.querySelector(`[data-person="${state.me.id}"]`);
+    if (replaceDefault && !touched && c !== me && me?.classList.contains("on") && $$("[data-person].on", root).length === 1) me.classList.remove("on");
+    touched = true; c.classList.toggle("on");
+  }));
   return () => $$("[data-person].on", root).map(c => +c.dataset.person);
 }
 
@@ -82,7 +87,7 @@ export function newTask(after) {
       <div class="row"><div class="grow"><label class="f" for="nt-r">یادآوری</label><select class="in" id="nt-r" name="remind">${REMINDERS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></div>
         <div class="grow"><label class="f" for="nt-p">اهمیت</label><select class="in" id="nt-p" name="priority"><option value="normal">عادی</option><option value="high">مهم</option><option value="low">کم</option></select></div></div>
       <label class="f" for="nt-c">چک‌لیست (هر خط یک مورد)</label><textarea class="in" id="nt-c" name="checklist" rows="3" placeholder="اختیاری"></textarea>`,
-    onOpen: d => { getDue = dueField(d, "due", null); getPeople = wirePeople(d); $("#nt-t", d).focus(); },
+    onOpen: d => { getDue = dueField(d, "due", null); getPeople = wirePeople(d, { replaceDefault: true }); $("#nt-t", d).focus(); },
     onOk: async f => {
       const assignees = getPeople(), due = getDue();
       if (!f.title.value.trim()) return "عنوان را بنویس";

@@ -76,7 +76,7 @@ const full = (me, t) => ({ ...listRow(t), description: t.description, letter_id:
   checklist_items: db.checklist.filter(c => c.task_id === t.id).sort((a, b) => a.pos - b.pos || a.id - b.id).map(({ id, text, done, pos }) => ({ id, text, done: !!done, pos })),
   comment_list: !talk(me, t) ? [] : db.comments.filter(c => c.task_id === t.id).map(c => ({ id: c.id, user_id: c.user_id, body: c.body, created_at: c.created_at, user_name: nameOf(c.user_id) })),
   files: db.files.filter(f => f.task_id === t.id).map(f => ({ id: f.id, name: f.name, type: f.type, size: f.size, uploaded_by: f.uploaded_by, created_at: f.created_at, uploaded_by_name: nameOf(f.uploaded_by), url: f.url })),
-  events: db.events.filter(e => e.task_id === t.id).map(({ id, user_id, kind, data, at }) => ({ id, user_id, kind, data, at, user_name: nameOf(user_id) })) });
+  events: db.events.filter(e => e.task_id === t.id && (talk(me, t) || !["file_add", "file_remove", "comment"].includes(e.kind))).map(({ id, user_id, kind, data, at }) => ({ id, user_id, kind, data, at, user_name: nameOf(user_id) })) });
 const order = (a, b) => (a.status === "done") - (b.status === "done") || (a.due_at == null) - (b.due_at == null) || (a.due_at ?? 0) - (b.due_at ?? 0) || b.id - a.id;
 
 function remind(now = Date.now()) {
@@ -720,8 +720,9 @@ on("PUT", "/api/daily-reports/mine", ({ me, body: b }) => {
 on("GET", "/api/daily-reports", ({ me, q }) => {
   const day = dayParam(q.get("day"), dayKey(clock())), tq = q.get("team"), teamId = tq == null || tq === "" ? null : int(tq, "bad_team");
   let who = db.users.filter(u => u.active);
-  if (me.role === "ceo") { if (teamId != null) who = who.filter(u => u.team_id === teamId); }
-  else if (me.role === "manager" && me.team_id != null) who = teamId != null && teamId !== me.team_id ? [] : who.filter(u => u.team_id === me.team_id);
+  const teamThen = u => { const s = db.snaps.find(x => x.day === day && x.user_id === u.id); return s ? s.team_id ?? null : u.team_id ?? null; };   // the team that day
+  if (me.role === "ceo") { if (teamId != null) who = who.filter(u => teamThen(u) === teamId); }
+  else if (me.role === "manager" && me.team_id != null) who = teamId != null && teamId !== me.team_id ? [] : who.filter(u => teamThen(u) === me.team_id);
   else who = who.filter(u => u.id === me.id);
   const due = dueOfDay(day);
   const people = who.map(u => ({ u, team_name: teamName(u.team_id) }))

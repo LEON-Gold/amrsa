@@ -39,7 +39,7 @@ const tabs = on => `<nav class="tabs no-print"><a href="#/reports" class="${on =
 const totalsHtml = (t, cls = "") => `<div class="rp-totals ${cls}">${BUCKETS.map(b => `<div class="rp-tot ${BK[b][1]}"><b>${fa(t[b] || 0)}</b><span>${BK[b][0]}</span></div>`).join("")}</div>`;
 
 // ---------- today, live ----------
-let draft = null;   // { day, text }: what was typed in «امروز چه کردم» and not saved yet (survives a live redraw)
+let draft = null;   // { user, day, text }: what was typed in «امروز چه کردم» and not saved yet (survives a live redraw)
 export async function reportsLive(page, q) {
   const team = q.get("team") || "";
   // demo only: make today's 17:00 record now, so a visitor can see the day page without waiting
@@ -76,8 +76,8 @@ const mineState = rep => rep ? `ذخیره شد، ساعت ${fmtTime(rep.updated
 function wireMine(page, m) {
   const ta = $("#rpbody", page), btn = $("#rpsave", page), err = $("#rperr", page);
   if (!ta) return;
-  ta.value = draft && draft.day === m.day ? draft.text : m.report?.body ?? "";
-  ta.addEventListener("input", () => { draft = { day: m.day, text: ta.value }; });
+  ta.value = draft && draft.day === m.day && draft.user === state.me.id ? draft.text : m.report?.body ?? "";   // never another person's text (shared PC)
+  ta.addEventListener("input", () => { draft = { user: state.me.id, day: m.day, text: ta.value }; });
   btn.addEventListener("click", async () => {
     const text = ta.value.trim(); err.textContent = "";
     if (!text) { err.textContent = "متن گزارش خالی است"; return; }
@@ -140,7 +140,8 @@ function weekTable(week, today) {
   const people = new Map();
   for (const d of week) for (const p of d.people) if (!people.has(p.user_id)) people.set(p.user_id, p);
   const list = [...people.values()].sort((a, b) => (a.team_name || "ي").localeCompare(b.team_name || "ي", "fa") || a.name.localeCompare(b.name, "fa"));
-  const head = week.map(d => { const p = parts(keyStart(d.day) + H); return `<th><a href="#/reports/day/${esc(d.day)}">${WEEKDAYS[p.wd]}<br><span class="dim">${fa(p.jd)}/${fa(p.jm)}</span></a></th>`; }).join("");
+  const cols = [...week].reverse();   // newest first: on a phone it is the column in view (R-9 QA)
+  const head = cols.map(d => { const p = parts(keyStart(d.day) + H); return `<th><a href="#/reports/day/${esc(d.day)}">${WEEKDAYS[p.wd]}<br><span class="dim">${fa(p.jd)}/${fa(p.jm)}</span></a></th>`; }).join("");
   const cell = (d, id) => {
     if (!d.recorded) return `<td class="rp-c off">${!d.work_day ? "تعطیل" : d.day === today ? "—" : "ثبت نشد"}</td>`;
     const p = d.people.find(x => x.user_id === id); if (!p) return '<td class="rp-c off">—</td>';
@@ -148,7 +149,7 @@ function weekTable(week, today) {
     return `<td class="rp-c"><span class="rp-n ok" title="انجام‌شده">${fa(done)}</span>${p.counts.overdue ? `<span class="rp-n late" title="دارای تأخیر">${fa(p.counts.overdue)}</span>` : ""}${p.report ? '<span class="rp-n wrote" title="گزارش روزانه نوشته">✓</span>' : ""}</td>`;
   };
   if (!list.length) return '<div class="empty">در این هفته گزارشی ثبت نشده</div>';
-  return `<div class="table-wrap"><table class="rp-wk"><thead><tr><th>همکار</th>${head}</tr></thead><tbody>${list.map(p => `<tr><td class="rp-who">${esc(p.name)}${p.team_name ? `<span class="dim">${esc(p.team_name)}</span>` : ""}</td>${week.map(d => cell(d, p.user_id)).join("")}</tr>`).join("")}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="rp-wk"><thead><tr><th>همکار</th>${head}</tr></thead><tbody>${list.map(p => `<tr><td class="rp-who">${esc(p.name)}${p.team_name ? `<span class="dim">${esc(p.team_name)}</span>` : ""}</td>${cols.map(d => cell(d, p.user_id)).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
 // ---------- one day: the 17:00 record (A4, RTL) ----------

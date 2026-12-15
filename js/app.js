@@ -65,10 +65,11 @@ function shell() {
         <button id="pw">تغییر رمز</button><button id="out">خروج</button>${DEMO ? '<button id="reset">از نو (داده‌ی نمایشی)</button>' : ""}</div>
     </aside>
     <div class="main"><header class="top"><h1 id="title"></h1><span id="topx"></span>
+      <button class="btn ghost small phone-only" id="out2" type="button">خروج</button>
       <button class="bell" id="bell" aria-label="اعلان‌ها">${icon("bell")}<span class="dot" id="dot" hidden></span></button></header>
       <div class="notes card" id="notes" hidden></div>
       <main class="page" id="page"></main></div></div>`;
-  $("#out").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); stopLive(); state.me = null; loginScreen(); };
+  $("#out").onclick = $("#out2").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); stopLive(); state.me = null; loginScreen(); };   // #out2: the phone's (PHONE-QA 1)
   $("#pw").onclick = changePassword;
   if (DEMO) $("#reset").onclick = async () => { if (!(await confirmBox("از نو", "همه‌ی تغییرهای این نسخه نمایشی پاک شود و داده‌ی نمونه برگردد؟", "از نو"))) return;
     (await import("./demo/server.js")).resetDemo(); location.hash = ""; location.reload(); };
@@ -154,7 +155,7 @@ async function boot() {
   await loadPeople();
   shell(); route(); refreshNotes(); refreshChat(); refreshLetters(); startLive();
 }
-addEventListener("hashchange", () => route());
+addEventListener("hashchange", () => { document.querySelectorAll("dialog[open]").forEach(d => { d.close(); d.remove(); }); route(); });   // PHONE-QA 3
 let chatT, letterT, reportT;
 // something changed elsewhere: the bell always; the page only if it shows that thing and nobody is typing or in a dialog
 onChange(({ type, data }) => {
