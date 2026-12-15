@@ -33,7 +33,7 @@ export function personDay(db, userId, at) {
   for (const t of db.tasks) {
     if (!mine.has(t.id) || t.deleted_at || (t.status === "done" && !(t.done_at >= d0))) continue;
     const b = bucket(t, at, d0); if (!b) continue;
-    tasks.push({ task_id: t.id, title: t.title, priority: t.priority, progress: t.progress, due_at: t.due_at, done_at: t.done_at,
+    tasks.push({ task_id: t.id, title: t.title, private: t.private ? 1 : 0, priority: t.priority, progress: t.progress, due_at: t.due_at, done_at: t.done_at,
       created_by_name: name(t.created_by), ...b });
   }
   tasks.sort((x, y) => BUCKETS.indexOf(x.bucket) - BUCKETS.indexOf(y.bucket) || (x.due_at ?? Infinity) - (y.due_at ?? Infinity) || x.task_id - y.task_id);
@@ -49,7 +49,7 @@ export function takeSnapshot(db, day, due, takenAt) {
     db.snaps.push({ day, user_id: p.id, name: p.name, team_id: p.team_id ?? null, team_name: team(p.team_id), role: p.role,
       n_done_on_time: c.done_on_time, n_done_late: c.done_late, n_doing: c.doing, n_overdue: c.overdue, n_todo: c.todo,
       report_body: r?.body ?? null, report_at: r?.updated_at ?? null, taken_at: takenAt });
-    for (const t of tasks) db.snapTasks.push({ day, user_id: p.id, task_id: t.task_id, title: t.title, bucket: t.bucket, priority: t.priority,
+    for (const t of tasks) db.snapTasks.push({ day, user_id: p.id, task_id: t.task_id, title: t.title, private: t.private ?? 0, bucket: t.bucket, priority: t.priority,
       progress: t.progress, due_at: t.due_at ?? null, done_at: t.done_at ?? null, late_ms: t.late_ms ?? null, overdue_days: t.overdue_days ?? null,
       created_by_name: t.created_by_name ?? null });
   }

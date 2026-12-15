@@ -128,12 +128,16 @@ async function route(live) {
   if (!state.me) return;
   const y = scrollY;
   const [path, qs] = location.hash.replace(/^#/, "").split("?"), q = new URLSearchParams(qs || "");
-  $$(".nav a").forEach(a => { const h = a.dataset.nav.slice(1); a.classList.toggle("on", h === "/" ? path === "/" || path === "" : path.startsWith(h) || (h === "/tasks" && path.startsWith("/task/"))); });
+  $$(".nav a").forEach(a => { const h = a.dataset.nav.slice(1); a.classList.toggle("on", h === "/" ? path === "/" || path === "" : path.startsWith(h) || (h === "/tasks" && /^\/(task\/|calendar|done|settings\/tasks)/.test(path))); });
   const page = $("#page"); page.innerHTML = ""; $("#notes").hidden = true;
   try {
     const m = path.match(/^\/task\/(\d+)$/);
     if (m) await taskView(page, +m[1]);
     else if (path === "/tasks") await tasksView(page, q);
+    else if (/^\/task\/\d+\/print$/.test(path)) await (await import("./views/taskprint.js")).taskPrint(page, +path.split("/")[2]);   // 3a
+    else if (path === "/calendar") await (await import("./views/calendar.js")).calendarView(page, q);
+    else if (path === "/done") await (await import("./views/done.js")).doneView(page, q);
+    else if (path === "/settings/tasks") await (await import("./views/taskmeta.js")).taskMetaView(page, q);
     else if (path === "/letters") await lettersView(page, q);
     else if (path === "/letters/new") await letterEdit(page, null, q);
     else if (/^\/letters\/edit\/\d+$/.test(path)) await letterEdit(page, +path.split("/")[3], q);
@@ -166,6 +170,8 @@ onChange(({ type, data }) => {
   if (type === "letter" || type === "sync") { clearTimeout(letterT); letterT = setTimeout(refreshLetters, 300); }   // the mail badge, on every screen
   if (type === "note" || type === "tick" || type === "chat") return;   // the chat screen applies its own events
   if (location.hash.startsWith("#/chat")) return;
+  if (type === "meta" && !/^#\/(tasks|settings\/tasks|calendar|done)/.test(location.hash)) return;   // 3a: labels / categories / templates changed
+  if (/^#\/(task\/\d+\/print)/.test(location.hash)) return;   // never re-draw a sheet being printed
   if (/^#\/letters\/(new|edit|\d+\/print)/.test(location.hash)) return;   // never re-draw a letter being written or printed
   const lm = location.hash.match(/^#\/letters\/(\d+)/);
   const home = location.hash === "" || location.hash === "#/";   // the dashboard shows letter counts too

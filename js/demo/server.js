@@ -7,6 +7,7 @@ import { seedLetters } from "./seed-letters.js";
 import { seedReports } from "./seed-reports.js";
 import { personDay, takeSnapshot, ensureReportTables, holidayOf, dayKey, dayOf, weekday, settings, snapshotDue, BUCKETS, DAY } from "./reports.js";
 import { searchCopy as faNorm, searchWords as faWords, snippet } from "../fa.js";
+import { COLORS, checkFields, checkRepeat, nextDue, checkValues, REMIND_EVERY, PRIVATE_TITLE } from "../taskrules.js";
 
 const KEY = "amrsa-demo-v1", SKEY = "amrsa-demo-session";
 const TEHRAN = 3.5 * 3600e3, dayStart = t => Math.floor((t + TEHRAN) / 864e5) * 864e5 - TEHRAN;
@@ -17,7 +18,11 @@ const MAX_FILE = 2 << 20;   // localStorage is small: 2 MB per file in the demo 
 let db = null;
 // read from localStorage on every call: other tabs of this browser may have changed it
 const load = () => { try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; } if (!db?.users) { db = seed(Date.now()); } if (!db.convs) { seedChat(db, Date.now()); save(); } if (!db.letters) { seedLetters(db, Date.now()); save(); }
-  if (!db.snaps) { seedReports(db, Date.now(), env); save(); } return db; };
+  if (!db.snaps) { seedReports(db, Date.now(), env); save(); }
+  if (!db.labels) { db.labels = []; db.categories = []; db.templates = []; db.taskLabels = []; }   // 3a
+  for (const x of db.snapTasks || []) if (x.private == null) x.private = 0;
+  for (const t of db.tasks) if (t.weight == null) Object.assign(t, { category_id: null, weight: 1, private: 0, repeat: null, repeat_of: null, remind_every: null, template_id: null, fields: {} });
+  return db; };
 // phase 1d: the reports read this clock and these settings (tests fix them, like the server's createApp({ clock, env }))
 let clock = Date.now, env = {};
 export const configure = (o = {}) => { if ("clock" in o) clock = o.clock || Date.now; if ("env" in o) env = o.env || {}; };
@@ -55,7 +60,7 @@ function visible(me, t) {
 const follow = (me, t) => (t.created_by === me.id || (me.role === "secretary" && user(t.created_by)?.role === "ceo"))
   && assignees(t).some(id => id !== t.created_by && id !== me.id);
 // a referral's task (B-52): comments and files only for people who may see the letter
-const talk = (me, t) => t.letter_id == null || letterVisible(me, db.letters.find(x => x.id === t.letter_id));
+const talk = (me, t) => (t.letter_id == null || letterVisible(me, db.letters.find(x => x.id === t.letter_id))) && !(t.private && t.created_by !== me.id && !assignees(t).includes(me.id));
 const task = (me, id) => { const t = db.tasks.find(x => x.id === id); return visible(me, t) ? t : fail(404, "no_task"); };
 const isOwnerOf = (me, t) => t.created_by === me.id || me.role === "ceo";
 const isWorker = (me, t) => isOwnerOf(me, t) || assignees(t).includes(me.id);
@@ -64,24 +69,42 @@ const notify = (ids, t, kind, text, except) => { for (const u of new Set(ids)) i
 const activeUsers = ids => { if (!Array.isArray(ids) || ids.length > 30) fail(400, "bad_assignees");
   const out = [...new Set(ids.map(x => int(x, "bad_assignees")))]; for (const id of out) if (!user(id)?.active) fail(400, "bad_assignees"); return out; };
 
-function listRow(t) {
-  const cl = db.checklist.filter(c => c.task_id === t.id);
-  return { id: t.id, title: t.title, status: t.status, priority: t.priority, progress: t.progress, due_at: t.due_at, remind_at: t.remind_at,
+// 3a (API-3a.md): labels, category, private title
+const labelsOf = id => db.taskLabels.filter(x => x.task_id === id).map(x => db.labels.find(l => l.id === x.label_id)).filter(Boolean)
+  .map(({ id, name, color }) => ({ id, name, color })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id));
+const insider = (me, t) => t.created_by === me.id || assignees(t).includes(me.id);
+const hidden = (me, t) => !!t.private && !insider(me, t);
+const labelIds = v => { if (!Array.isArray(v) || v.length > 10) fail(400, "bad_label");
+  const out = [...new Set(v.map(x => int(x, "bad_label")))]; for (const id of out) if (!db.labels.some(l => l.id === id)) fail(400, "bad_label"); return out; };
+const categoryId = v => v == null ? null : (db.categories.find(c => c.id === int(v, "bad_category"))?.id ?? fail(400, "bad_category"));
+const weightOf = v => { if (!Number.isInteger(v) || v < 1 || v > 10) fail(400, "bad_weight"); return v; };
+const remindEvery = v => { if (v == null) return null; if (!REMIND_EVERY.includes(v)) fail(400, "bad_remind_every"); return v; };
+const userOk = id => !!user(id)?.active;
+const setLabels = (taskId, ids) => { db.taskLabels = db.taskLabels.filter(x => x.task_id !== taskId); for (const l of ids) db.taskLabels.push({ task_id: taskId, label_id: l }); };
+const noFields = f => f && Object.keys(f).length ? fail(400, "bad_field") : {};
+const told = kind => emit(db.users.filter(u => u.active).map(u => u.id), "meta", { kind });
+
+function listRow(t, me) {
+  const cl = db.checklist.filter(c => c.task_id === t.id), h = hidden(me, t), cat = t.category_id ? db.categories.find(c => c.id === t.category_id) : null;
+  return { id: t.id, title: h ? PRIVATE_TITLE : t.title, hidden_title: h, private: !!t.private, weight: t.weight, repeat: h ? null : t.repeat ?? null,
+    labels: h ? [] : labelsOf(t.id), category: cat && !h ? { id: cat.id, name: cat.name } : null, status: t.status, priority: t.priority, progress: t.progress, due_at: t.due_at, remind_at: t.remind_at,
     created_by: t.created_by, created_by_name: nameOf(t.created_by), created_at: t.created_at, updated_at: t.updated_at, done_at: t.done_at,
-    assignees: assignees(t).map(id => ({ id, name: nameOf(id) })), checklist: { total: cl.length, done: cl.filter(c => c.done).length },
-    comments: db.comments.filter(c => c.task_id === t.id).length, overdue: t.status !== "done" && t.due_at != null && t.due_at < Date.now() };
+    assignees: assignees(t).map(id => ({ id, name: nameOf(id) })), checklist: h ? { total: 0, done: 0 } : { total: cl.length, done: cl.filter(c => c.done).length },
+    comments: h ? 0 : db.comments.filter(c => c.task_id === t.id).length, overdue: t.status !== "done" && t.due_at != null && t.due_at < Date.now() };
 }
-const full = (me, t) => ({ ...listRow(t), description: t.description, letter_id: t.letter_id ?? null,
-  can: { edit: isOwnerOf(me, t), work: isWorker(me, t), comment: talk(me, t) },
-  checklist_items: db.checklist.filter(c => c.task_id === t.id).sort((a, b) => a.pos - b.pos || a.id - b.id).map(({ id, text, done, pos }) => ({ id, text, done: !!done, pos })),
-  comment_list: !talk(me, t) ? [] : db.comments.filter(c => c.task_id === t.id).map(c => ({ id: c.id, user_id: c.user_id, body: c.body, created_at: c.created_at, user_name: nameOf(c.user_id) })),
-  files: db.files.filter(f => f.task_id === t.id).map(f => ({ id: f.id, name: f.name, type: f.type, size: f.size, uploaded_by: f.uploaded_by, created_at: f.created_at, uploaded_by_name: nameOf(f.uploaded_by), url: f.url })),
-  events: db.events.filter(e => e.task_id === t.id && (talk(me, t) || !["file_add", "file_remove", "comment"].includes(e.kind))).map(({ id, user_id, kind, data, at }) => ({ id, user_id, kind, data, at, user_name: nameOf(user_id) })) });
+const full = (me, t, h = hidden(me, t), tk = talk(me, t) && !h, tpl = db.templates.find(x => x.id === t.template_id)) => ({ ...listRow(t, me), description: h ? "" : t.description, letter_id: t.letter_id ?? null,
+  remind_every: t.remind_every ?? null, template: tpl ? { id: tpl.id, name: tpl.name, fields: tpl.fields } : null, fields: h ? {} : t.fields || {},
+  can: { edit: isOwnerOf(me, t), work: isWorker(me, t), comment: tk },
+  checklist_items: h ? [] : db.checklist.filter(c => c.task_id === t.id).sort((a, b) => a.pos - b.pos || a.id - b.id).map(({ id, text, done, pos }) => ({ id, text, done: !!done, pos })),
+  comment_list: !tk ? [] : db.comments.filter(c => c.task_id === t.id).map(c => ({ id: c.id, user_id: c.user_id, body: c.body, created_at: c.created_at, user_name: nameOf(c.user_id) })),
+  files: !tk ? [] : db.files.filter(f => f.task_id === t.id).map(f => ({ id: f.id, name: f.name, type: f.type, size: f.size, uploaded_by: f.uploaded_by, created_at: f.created_at, uploaded_by_name: nameOf(f.uploaded_by), url: f.url })),
+  events: db.events.filter(e => e.task_id === t.id && (tk || !["file_add", "file_remove", "comment"].includes(e.kind)) && (!h || ["status", "assigned", "deleted", "restored"].includes(e.kind))).map(({ id, user_id, kind, data, at }) => ({ id, user_id, kind, data, at, user_name: nameOf(user_id) })) });
 const order = (a, b) => (a.status === "done") - (b.status === "done") || (a.due_at == null) - (b.due_at == null) || (a.due_at ?? 0) - (b.due_at ?? 0) || b.id - a.id;
 
 function remind(now = Date.now()) {
   for (const t of db.tasks) if (t.remind_at != null && t.remind_at <= now && !t.reminded && t.status !== "done" && !t.deleted_at) {
-    const who = assignees(t); notify(who.length ? who : [t.created_by], t, "remind", "یادآوری: " + t.title); t.reminded = 1;
+    const who = assignees(t); notify(who.length ? who : [t.created_by], t, "remind", "یادآوری: " + t.title);
+    if (t.remind_every) { let n = t.remind_at + t.remind_every * 60e3; while (n <= now) n += t.remind_every * 60e3; t.remind_at = n; } else t.reminded = 1;
   }
 }
 const readFile = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(err(400, "empty")); r.readAsDataURL(blob); });
@@ -149,23 +172,51 @@ on("PATCH", "/api/admin/teams/:id", ({ me, body, p }) => { admin(me);
 });
 
 on("GET", "/api/tasks", ({ me, q }) => {
-  const view = q.get("view") || "mine", status = q.get("status") || "open", s = (q.get("q") || "").trim().slice(0, 100);
-  if (!["mine", "follow", "all"].includes(view)) fail(400, "bad_view");
+  const view = q.get("view") || "mine", s = (q.get("q") || "").trim().slice(0, 100);
+  const ms = (k, code) => { const v = q.get(k); if (v == null || v === "") return null; const n = Number(v); if (!Number.isSafeInteger(n)) fail(400, code); return n; };
+  const dueFrom = ms("due_from", "bad_range"), dueTo = ms("due_to", "bad_range");
+  let status = q.get("status") || (dueFrom != null ? "any" : "open"), ok = t => visible(me, t), cmp = order, limit = 500;
+  if (view === "trash") { ok = t => !!t.deleted_at && (t.created_by === me.id || me.role === "ceo"); status = "any"; }
+  else if (view === "done") { const from = ms("from", "bad_range"), to = ms("to", "bad_range");
+    if (from == null || to == null || to <= from || to - from > 93 * 864e5) fail(400, "bad_range");
+    ok = t => visible(me, t) && t.status === "done" && t.done_at >= from && t.done_at < to; status = "any"; }
+  else if (view === "mine") ok = t => visible(me, t) && assignees(t).includes(me.id);
+  else if (view === "follow") ok = t => visible(me, t) && follow(me, t);
+  else if (view !== "all") fail(400, "bad_view");
   if (!["open", "done", "any"].includes(status)) fail(400, "bad_status");
-  const rows = db.tasks.filter(t => visible(me, t)
-    && (view !== "mine" || assignees(t).includes(me.id)) && (view !== "follow" || follow(me, t))
+  if (dueFrom != null || dueTo != null) { if (dueFrom == null || dueTo == null || dueTo <= dueFrom || dueTo - dueFrom > 62 * 864e5) fail(400, "bad_range"); limit = 1000; }
+  const label = q.get("label") ? int(q.get("label"), "bad_label") : null, cat = q.get("category") ? int(q.get("category"), "bad_category") : null;
+  const sort = q.get("sort") || "due", byDue = (a, b) => (a.due_at == null) - (b.due_at == null) || (a.due_at ?? 0) - (b.due_at ?? 0) || b.id - a.id;
+  if (sort === "created") cmp = (a, b) => b.created_at - a.created_at || b.id - a.id;
+  else if (sort === "priority") cmp = (a, b) => ["high", "normal", "low"].indexOf(a.priority) - ["high", "normal", "low"].indexOf(b.priority) || byDue(a, b);
+  else if (sort === "weight") cmp = (a, b) => b.weight - a.weight || byDue(a, b);
+  else if (sort !== "due") fail(400, "bad_sort");
+  if (view === "done") cmp = (a, b) => b.done_at - a.done_at || b.id - a.id;
+  if (view === "trash") cmp = (a, b) => b.deleted_at - a.deleted_at;
+  const rows = db.tasks.filter(t => ok(t)
     && (status === "any" || (status === "open") === (t.status !== "done"))
-    && (!s || t.title.includes(s) || t.description.includes(s)));
-  return { tasks: rows.sort(order).slice(0, 500).map(listRow) };
+    && (dueFrom == null || (t.due_at != null && t.due_at >= dueFrom && t.due_at < dueTo))
+    && ((label == null && cat == null && q.get("no_label") !== "1") || !hidden(me, t))
+    && (label == null || db.taskLabels.some(x => x.task_id === t.id && x.label_id === label))
+    && (q.get("no_label") !== "1" || !db.taskLabels.some(x => x.task_id === t.id))
+    && (cat == null || t.category_id === cat)
+    && (!s || ((t.title.includes(s) || t.description.includes(s)) && (!t.private || insider(me, t)))));
+  return { tasks: rows.sort(cmp).slice(0, limit).map(t => ({ ...listRow(t, me), ...(view === "trash" ? { deleted_at: t.deleted_at } : {}) })) };
 });
 on("POST", "/api/tasks", ({ me, body: b }) => {
   const title = str(b.title, 200, "bad_title"), description = optStr(b.description, 20000, "bad_description");
   const priority = b.priority ?? "normal"; if (!PRIORITIES.includes(priority)) fail(400, "bad_priority");
   const due_at = time(b.due_at, "bad_due"), remind_at = time(b.remind_at, "bad_remind"), who = activeUsers(b.assignees ?? [me.id]);
   const list = Array.isArray(b.checklist) ? b.checklist.slice(0, 100).map(x => str(x, 300, "bad_checklist")) : [];
+  const labels = b.labels != null ? labelIds(b.labels) : [], category_id = categoryId(b.category_id), weight = b.weight != null ? weightOf(b.weight) : 1;
+  const repeat = checkRepeat(b.repeat, fail), remind_every = remindEvery(b.remind_every);
+  if (repeat && due_at == null) fail(400, "bad_repeat");
+  const tpl = b.template_id != null ? (db.templates.find(x => x.id === int(b.template_id, "bad_template") && !x.deleted_at) || fail(400, "bad_template")) : null;
+  const fields = tpl ? checkValues(tpl.fields, b.fields, userOk, fail) : noFields(b.fields);
   const now = Date.now(), t = { id: next("tasks"), title, description, status: "todo", priority, progress: 0, due_at, remind_at, reminded: 0,
-    created_by: me.id, created_at: now, updated_at: now, done_at: null, deleted_at: null };
-  db.tasks.push(t);
+    created_by: me.id, created_at: now, updated_at: now, done_at: null, deleted_at: null,
+    category_id, weight, private: b.private ? 1 : 0, repeat, repeat_of: null, remind_every, remind_lead: remind_at != null && due_at != null ? due_at - remind_at : null, template_id: tpl?.id ?? null, fields };
+  db.tasks.push(t); setLabels(t.id, labels);
   for (const u of who) db.assignees.push({ task_id: t.id, user_id: u });
   list.forEach((text, pos) => db.checklist.push({ id: next("checklist"), task_id: t.id, text, done: 0, pos }));
   log(t, me, "created", { title, assignees: who }); notify(who, t, "assigned", `${me.name}: ${title}`, me.id); dirty(who);
@@ -184,12 +235,33 @@ on("PATCH", "/api/tasks/:id", ({ me, body: b, p }) => {
   if (b.status !== undefined) { need(worker); if (!STATUSES.includes(b.status)) fail(400, "bad_status");
     if (b.status !== t.status) { set.status = b.status; set.done_at = b.status === "done" ? Date.now() : null;
       if (b.status === "done") set.progress = 100; else if (t.status === "done" && b.progress === undefined) set.progress = 0; } }
+  if (hidden(me, t) && ["title", "description", "fields", "template_id", "private", "assignees"].some(k => b[k] !== undefined)) fail(403, "not_allowed");
+  if (b.category_id !== undefined) { need(owner); set.category_id = categoryId(b.category_id); }
+  if (b.weight !== undefined) { need(owner); set.weight = weightOf(b.weight); }
+  if (b.private !== undefined) { need(owner); set.private = b.private ? 1 : 0; }
+  if (b.remind_every !== undefined) { need(owner); set.remind_every = remindEvery(b.remind_every); if (set.remind_every !== t.remind_every) set.reminded = 0; }
+  if (b.repeat !== undefined) { need(owner); set.repeat = checkRepeat(b.repeat, fail); }
+  if ((b.repeat !== undefined ? set.repeat : t.repeat) && (set.due_at !== undefined ? set.due_at : t.due_at) == null) fail(400, "bad_repeat");
+  if (b.fields !== undefined || b.template_id !== undefined) { need(owner);
+    const tid = b.template_id !== undefined ? (b.template_id == null ? null : int(b.template_id, "bad_template")) : t.template_id;
+    const tpl = tid == null ? null : db.templates.find(x => x.id === tid) || fail(400, "bad_template");
+    if (tpl?.deleted_at && tid !== t.template_id) fail(400, "bad_template");
+    set.template_id = tpl?.id ?? null; set.fields = tpl ? checkValues(tpl.fields, b.fields ?? {}, userOk, fail) : noFields(b.fields); }
+  if (set.remind_at !== undefined || set.due_at !== undefined) { const ra = set.remind_at !== undefined ? set.remind_at : t.remind_at, da = set.due_at !== undefined ? set.due_at : t.due_at;
+    set.remind_lead = ra != null && da != null ? da - ra : null; }
+  const newLabels = b.labels !== undefined ? (need(owner), labelIds(b.labels)) : null;
   const newWho = b.assignees !== undefined ? (need(owner), activeUsers(b.assignees)) : null;
   if (newWho && t.letter_id != null) { const old = assignees(t), lt = db.letters.find(x => x.id === t.letter_id);
     for (const u of newWho) if (!old.includes(u) && !letterVisible(user(u), lt)) fail(400, "letter_hidden"); }
-  for (const k of Object.keys(set)) if (k !== "reminded" && k !== "done_at" && set[k] !== t[k]) changed[k] = { from: t[k], to: set[k] };
+  for (const k of Object.keys(set)) if (!["reminded", "done_at", "fields", "template_id", "repeat", "remind_lead"].includes(k) && set[k] !== t[k]) changed[k] = { from: t[k], to: set[k] };
+  if (set.fields !== undefined && JSON.stringify(set.fields) !== JSON.stringify(t.fields)) changed.fields = { changed: true };
+  if (set.repeat !== undefined && JSON.stringify(set.repeat) !== JSON.stringify(t.repeat)) changed.repeat = { from: t.repeat, to: set.repeat };
   Object.assign(t, set); if (Object.keys(set).length) t.updated_at = Date.now();
-  if (changed.status) { log(t, me, "status", changed.status); if (set.status === "done") notify([t.created_by, ...assignees(t)], t, "done", `انجام شد: ${t.title}`, me.id); }
+  let nextId = null;
+  if (changed.status) { log(t, me, "status", changed.status); if (set.status === "done") notify([t.created_by, ...assignees(t)], t, "done", `انجام شد: ${t.title}`, me.id);
+    if (set.status === "done" && t.repeat && t.due_at != null) nextId = repeatNext(t, me); }
+  if (newLabels) { const old = labelsOf(t.id).map(l => l.id).sort((x, y) => x - y), nw = [...newLabels].sort((x, y) => x - y);
+    if (old.join() !== nw.join()) { setLabels(t.id, newLabels); changed.labels = { from: old, to: nw }; } }
   const rest = Object.fromEntries(Object.entries(changed).filter(([k]) => k !== "status")); if (Object.keys(rest).length) log(t, me, "edited", rest);
   if (newWho) { const old = assignees(t), added = newWho.filter(u => !old.includes(u)), removed = old.filter(u => !newWho.includes(u));
     if (added.length || removed.length) {
@@ -197,8 +269,24 @@ on("PATCH", "/api/tasks/:id", ({ me, body: b, p }) => {
       for (const u of added) db.assignees.push({ task_id: t.id, user_id: u });
       log(t, me, "assigned", { added, removed }); notify(added, t, "assigned", `${me.name}: ${t.title}`, me.id); t.updated_at = Date.now(); } }
   if (changed.status || changed.due_at || newWho) dirty([...assignees(t), ...before]);
-  return { task: full(me, t) };
+  if (nextId) dirty(assignees(db.tasks.find(x => x.id === nextId)));
+  return { task: full(me, t), ...(nextId ? { next_id: nextId } : {}) };
 });
+// 3a: a repeating task was done → its next one (once per due time)
+function repeatNext(t, me) {
+  const root = t.repeat_of ?? t.id, now = Date.now(), anchor = db.tasks.find(x => x.id === root)?.due_at ?? t.due_at, day0 = dayStart(now);
+  let due = nextDue(t.repeat, t.due_at, anchor); for (let i = 0; due < day0 && i < 5000; i++) due = nextDue(t.repeat, due, anchor);
+  if (db.tasks.some(x => (x.repeat_of === root || x.id === root) && x.id !== t.id && x.due_at === due)) return null;
+  const lead = t.remind_lead ?? (t.remind_at != null && !t.remind_every ? t.due_at - t.remind_at : null);
+  const n = { ...t, id: next("tasks"), status: "todo", progress: 0, due_at: due, remind_at: lead != null ? due - lead : null, remind_lead: lead, reminded: 0,
+    created_at: now, updated_at: now, done_at: null, deleted_at: null, repeat_of: root, fields: { ...t.fields } };
+  db.tasks.push(n); const who = assignees(t);
+  for (const u of who) db.assignees.push({ task_id: n.id, user_id: u });
+  setLabels(n.id, labelsOf(t.id).map(l => l.id));
+  db.checklist.filter(c => c.task_id === t.id).sort((a, b) => a.pos - b.pos || a.id - b.id).forEach(c => db.checklist.push({ id: next("checklist"), task_id: n.id, text: c.text, done: 0, pos: c.pos }));
+  log(n, me, "created", { title: t.title, assignees: who, repeat_of: root }); notify(who, n, "assigned", `تکرار: ${t.title}`, me.id);
+  return n.id;
+}
 on("DELETE", "/api/tasks/:id", ({ me, p }) => { const t = task(me, int(p.id)); if (!isOwnerOf(me, t)) fail(403, "not_allowed");
   t.deleted_at = t.updated_at = Date.now(); log(t, me, "deleted"); dirty(assignees(t)); return { ok: true }; });
 on("POST", "/api/tasks/:id/restore", ({ me, p }) => { const t = db.tasks.find(x => x.id === int(p.id) && x.deleted_at);
@@ -207,16 +295,16 @@ on("POST", "/api/tasks/:id/comments", ({ me, body, p }) => { const t = task(me, 
   const c = { id: next("comments"), task_id: t.id, user_id: me.id, body: text, created_at: Date.now() }; db.comments.push(c);
   log(t, me, "comment", { id: c.id }); notify([t.created_by, ...assignees(t)], t, "comment", `${me.name} روی «${t.title}» نوشت`, me.id); t.updated_at = Date.now();
   return [201, { comment: { id: c.id, user_id: me.id, user_name: me.name, body: text, created_at: c.created_at } }]; });
-on("POST", "/api/tasks/:id/checklist", ({ me, body, p }) => { const t = task(me, int(p.id)); if (!isWorker(me, t)) fail(403, "not_allowed");
+on("POST", "/api/tasks/:id/checklist", ({ me, body, p }) => { const t = task(me, int(p.id)); if (!isWorker(me, t) || hidden(me, t)) fail(403, "not_allowed");
   const text = str(body.text, 300, "bad_checklist"), mine = db.checklist.filter(c => c.task_id === t.id); if (mine.length >= 100) fail(400, "too_many");
   const c = { id: next("checklist"), task_id: t.id, text, done: 0, pos: Math.max(-1, ...mine.map(x => x.pos)) + 1 }; db.checklist.push(c);
   log(t, me, "checklist_add", { text }); return [201, { item: { id: c.id, text, done: false, pos: c.pos } }]; });
-on("PATCH", "/api/tasks/:id/checklist/:cid", ({ me, body: b, p }) => { const t = task(me, int(p.id)); if (!isWorker(me, t)) fail(403, "not_allowed");
+on("PATCH", "/api/tasks/:id/checklist/:cid", ({ me, body: b, p }) => { const t = task(me, int(p.id)); if (!isWorker(me, t) || hidden(me, t)) fail(403, "not_allowed");
   const c = db.checklist.find(x => x.id === int(p.cid) && x.task_id === t.id) || fail(404, "no_item");
   const done = b.done === undefined ? !!c.done : !!b.done, text = b.text === undefined ? c.text : str(b.text, 300, "bad_checklist");
   if (done !== !!c.done) log(t, me, "checklist_tick", { text, done }); if (text !== c.text) log(t, me, "checklist_edit", { from: c.text, to: text });
   c.done = done ? 1 : 0; c.text = text; return { item: { id: c.id, text, done, pos: c.pos } }; });
-on("DELETE", "/api/tasks/:id/checklist/:cid", ({ me, p }) => { const t = task(me, int(p.id)); if (!isWorker(me, t)) fail(403, "not_allowed");
+on("DELETE", "/api/tasks/:id/checklist/:cid", ({ me, p }) => { const t = task(me, int(p.id)); if (!isWorker(me, t) || hidden(me, t)) fail(403, "not_allowed");
   const c = db.checklist.find(x => x.id === int(p.cid) && x.task_id === t.id) || fail(404, "no_item");
   db.checklist = db.checklist.filter(x => x !== c); log(t, me, "checklist_remove", { text: c.text }); return { ok: true }; });
 on("POST", "/api/tasks/:id/files", async ({ me, raw, headers, p }) => { const t = task(me, int(p.id)); if (!isWorker(me, t)) fail(403, "not_allowed"); if (!talk(me, t)) fail(403, "letter_hidden");
@@ -641,9 +729,11 @@ const liveReport = (uid, key, cut) => { const r = dailyOf(uid, key); return r &&
 const countsOf = s => ({ overdue: s.n_overdue, done_late: s.n_done_late, doing: s.n_doing, todo: s.n_todo, done_on_time: s.n_done_on_time });
 const sum = list => Object.fromEntries(BUCKETS.map(b => [b, list.reduce((n, x) => n + (x ? x[b] : 0), 0)]));
 const byTeamName = (a, b) => nullsLast(a.team_name, b.team_name) || cmp(a.name, b.name) || (a.user_id ?? a.id) - (b.user_id ?? b.id);
+const mask = (me, uid, list) => me.id === uid ? list : list.map(t => { const c = db.tasks.find(x => x.id === t.task_id);   // 3a: private then or now; its maker and people see it
+  return (t.private || c?.private) && !(c && insider(me, c)) ? { ...t, title: PRIVATE_TITLE } : t; });
 const snapTasksOf = (key, uid) => db.snapTasks.filter(t => t.day === key && t.user_id === uid)
   .sort((a, b) => BUCKETS.indexOf(a.bucket) - BUCKETS.indexOf(b.bucket) || (a.due_at == null) - (b.due_at == null) || (a.due_at ?? 0) - (b.due_at ?? 0) || a.task_id - b.task_id)
-  .map(({ task_id, title, priority, progress, due_at, done_at, created_by_name, bucket, late_ms, overdue_days }) => ({ task_id, title, priority, progress, due_at, done_at, created_by_name, bucket, late_ms, overdue_days }));
+  .map(({ task_id, title, private: p0, priority, progress, due_at, done_at, created_by_name, bucket, late_ms, overdue_days }) => ({ task_id, title, private: p0 ?? 0, priority, progress, due_at, done_at, created_by_name, bucket, late_ms, overdue_days }));
 
 on("GET", "/api/reports/live", ({ me, q }) => {
   const at = clock(), d0 = dayOf(dayKey(at)), key = dayKey(at), t = q.get("team");
@@ -653,7 +743,7 @@ on("GET", "/api/reports/live", ({ me, q }) => {
   const teams = [...new Map(all.filter(u => u.team_id != null).map(u => [u.team_id, { id: u.team_id, name: u.team_name }])).values()];
   const cut = cutoff(key, d0);
   const people = all.filter(u => team == null || u.team_id === team).map(u => { const p = personDay(db, u.id, at);
-    return { ...u, counts: p.counts, tasks: p.tasks, report: liveReport(u.id, key, cut), report_exempt: u.role === "ceo" }; });
+    return { ...u, counts: p.counts, tasks: mask(me, u.id, p.tasks), report: liveReport(u.id, key, cut), report_exempt: u.role === "ceo" }; });
   return { now: at, day: key, day_start: d0, ...dayInfo(key), snapshot_at: takenAt(key), cutoff: cut,
     scope: me.role === "ceo" ? "all" : me.role === "manager" && me.team_id ? "team" : "self", team, teams, totals: sum(people.map(p => p.counts)), people };
 });
@@ -677,7 +767,7 @@ on("GET", "/api/reports/days/:day", ({ me, p }) => {
   if (t == null) return { ...dayInfo(key), recorded: false };
   const people = db.snaps.filter(s => s.day === key && inScope(me, s.user_id, s.team_id ?? null)).sort(byTeamName).map(s => { const now = dailyOf(s.user_id, key);
     return { user_id: s.user_id, name: s.name, role: s.role, team_id: s.team_id, team_name: s.team_name, taken_at: s.taken_at, counts: countsOf(s),
-      tasks: snapTasksOf(key, s.user_id),
+      tasks: mask(me, s.user_id, snapTasksOf(key, s.user_id)),
       report: s.report_body == null ? null : { body: s.report_body, updated_at: s.report_at, late: s.report_at > due },
       late_edit: now && now.updated_at > s.taken_at ? { body: now.body, updated_at: now.updated_at } : null }; });
   return { ...dayInfo(key), recorded: true, due_at: due, taken_at: t, totals: sum(people.map(x => x.counts)), people };
@@ -694,7 +784,7 @@ on("GET", "/api/reports/person/:id", ({ me, p, q }) => {
       report: s && s.report_body != null ? { body: s.report_body, updated_at: s.report_at, late: s.report_at > snapshotDue(dayOf(k), settings(env)) } : null,
       late_edit: now && now.updated_at > s.taken_at ? { body: now.body, updated_at: now.updated_at } : null }; });
   const pd = person.active ? personDay(db, id, at) : null;
-  return { person, from, to: key, today: pd && { day: key, counts: pd.counts, tasks: pd.tasks, report: liveReport(id, key, cutoff(key, d0)) },
+  return { person, from, to: key, today: pd && { day: key, counts: pd.counts, tasks: mask(me, id, pd.tasks), report: liveReport(id, key, cutoff(key, d0)) },
     totals: sum(list.map(d => d.counts)), days: list };
 });
 
@@ -768,9 +858,60 @@ if (typeof window !== "undefined" && typeof addEventListener === "function") {
   addEventListener("focus", run); addEventListener("visibilitychange", run); addEventListener("pageshow", run);
 }
 
+// ---- 3a: labels, categories, task templates (server/taskmeta.mjs) ----
+const lead = me => me.role === "ceo" || me.role === "manager" || !!me.is_admin;
+const mayLead = me => { if (!lead(me)) fail(403, "not_allowed"); };
+const mayLabel = (me, l) => { if (l.created_by !== me.id && me.role !== "ceo" && !me.is_admin) fail(403, "not_allowed"); };
+const colorOf = v => { if (!COLORS.includes(v)) fail(400, "bad_color"); return v; };
+const labelOf = id => db.labels.find(l => l.id === id) || fail(404, "no_label");
+const catOf = id => db.categories.find(c => c.id === id) || fail(404, "no_category");
+const tplOf = id => db.templates.find(t => t.id === id && !t.deleted_at) || fail(404, "no_template");
+const tplOut = t => ({ id: t.id, name: t.name, title: t.title, description: t.description, fields: t.fields });
+const alive = id => !db.tasks.find(t => t.id === id)?.deleted_at;
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id);
+const seen = (me, id) => { const t = db.tasks.find(x => x.id === id); return visible(me, t) && !hidden(me, t); };
+on("GET", "/api/labels", ({ me }) => ({ labels: [...db.labels].sort(byName).map(l => ({ id: l.id, name: l.name, color: l.color, created_by: l.created_by,
+  count: db.taskLabels.filter(x => x.label_id === l.id && seen(me, x.task_id)).length })) }));
+on("POST", "/api/labels", ({ me, body: b }) => { const name = str(b.name, 40, "bad_label"), color = colorOf(b.color ?? "gray");
+  if (db.labels.length >= 200) fail(400, "too_many"); if (!lead(me) && db.labels.filter(l => l.created_by === me.id).length >= 30) fail(400, "too_many"); if (db.labels.some(l => l.name === name)) fail(409, "label_exists");
+  const l = { id: next("labels"), name, color, created_by: me.id, created_at: Date.now() }; db.labels.push(l); told("labels");
+  return [201, { label: { id: l.id, name, color, created_by: me.id, count: 0 } }]; });
+on("PATCH", "/api/labels/:id", ({ me, body: b, p }) => { const l = labelOf(int(p.id)); mayLabel(me, l);
+  const name = b.name !== undefined ? str(b.name, 40, "bad_label") : l.name, color = b.color !== undefined ? colorOf(b.color) : l.color;
+  if (name !== l.name && db.labels.some(x => x.name === name && x.id !== l.id)) fail(409, "label_exists");
+  Object.assign(l, { name, color }); told("labels"); return { label: { id: l.id, name, color, created_by: l.created_by } }; });
+on("DELETE", "/api/labels/:id", ({ me, p }) => { const l = labelOf(int(p.id)); mayLabel(me, l);
+  db.taskLabels = db.taskLabels.filter(x => x.label_id !== l.id); db.labels = db.labels.filter(x => x.id !== l.id); told("labels"); return { ok: true }; });
+on("GET", "/api/categories", ({ me }) => ({ categories: [...db.categories].sort((a, b) => a.pos - b.pos || byName(a, b))
+  .map(c => ({ id: c.id, name: c.name, pos: c.pos, count: db.tasks.filter(t => t.category_id === c.id && seen(me, t.id)).length })) }));
+on("POST", "/api/categories", ({ me, body: b }) => { mayLead(me); const name = str(b.name, 60, "bad_category"), pos = Number.isInteger(b.pos) ? b.pos : 0;
+  if (db.categories.length >= 100) fail(400, "too_many"); if (db.categories.some(c => c.name === name)) fail(409, "category_exists");
+  const c = { id: next("categories"), name, pos }; db.categories.push(c); told("categories"); return [201, { category: { ...c, count: 0 } }]; });
+on("PATCH", "/api/categories/:id", ({ me, body: b, p }) => { mayLead(me); const c = catOf(int(p.id));
+  const name = b.name !== undefined ? str(b.name, 60, "bad_category") : c.name, pos = b.pos !== undefined ? (Number.isInteger(b.pos) ? b.pos : fail(400, "bad_category")) : c.pos;
+  if (name !== c.name && db.categories.some(x => x.name === name && x.id !== c.id)) fail(409, "category_exists");
+  Object.assign(c, { name, pos }); told("categories"); return { category: { id: c.id, name, pos } }; });
+on("DELETE", "/api/categories/:id", ({ me, p }) => { mayLead(me); const c = catOf(int(p.id));
+  for (const t of db.tasks) if (t.category_id === c.id) t.category_id = null; db.categories = db.categories.filter(x => x.id !== c.id); told("categories"); return { ok: true }; });
+const tplText = (v, max) => typeof v === "string" ? v.trim().slice(0, max) : fail(400, "bad_template");
+on("GET", "/api/task-templates", () => ({ templates: db.templates.filter(t => !t.deleted_at).sort(byName).map(tplOut) }));
+on("POST", "/api/task-templates", ({ me, body: b }) => { mayLead(me); const name = str(b.name, 80, "bad_template");
+  const title = typeof b.title === "string" ? b.title.trim().slice(0, 200) : "", description = typeof b.description === "string" ? b.description.trim().slice(0, 20000) : "";
+  const fields = checkFields(b.fields ?? [], fail), now = Date.now();
+  if (db.templates.filter(t => !t.deleted_at).length >= 100) fail(400, "too_many");
+  const t = { id: next("templates"), name, title, description, fields, created_by: me.id, created_at: now, updated_at: now, deleted_at: null };
+  db.templates.push(t); told("templates"); return [201, { template: tplOut(t) }]; });
+on("PATCH", "/api/task-templates/:id", ({ me, body: b, p }) => { mayLead(me); const t = tplOf(int(p.id)), set = {};
+  if (b.name !== undefined) set.name = str(b.name, 80, "bad_template");
+  if (b.title !== undefined) set.title = tplText(b.title, 200);
+  if (b.description !== undefined) set.description = tplText(b.description, 20000);
+  if (b.fields !== undefined) set.fields = checkFields(b.fields, fail);
+  if (Object.keys(set).length) Object.assign(t, set, { updated_at: Date.now() }); told("templates"); return { template: tplOut(t) }; });
+on("DELETE", "/api/task-templates/:id", ({ me, p }) => { mayLead(me); const t = tplOf(int(p.id)); t.deleted_at = Date.now(); told("templates"); return { ok: true }; });
+
 on("GET", "/api/dashboard", ({ me }) => {
   const now = Date.now(), d0 = dayStart(now), d1 = d0 + 864e5;
-  const brief = t => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, due_at: t.due_at, created_by_name: nameOf(t.created_by), assignees: assignees(t).map(id => ({ id, name: nameOf(id) })) });
+  const brief = t => ({ id: t.id, title: hidden(me, t) ? PRIVATE_TITLE : t.title, status: t.status, priority: t.priority, due_at: t.due_at, created_by_name: nameOf(t.created_by), assignees: assignees(t).map(id => ({ id, name: nameOf(id) })) });
   const mine = db.tasks.filter(t => visible(me, t) && t.status !== "done" && assignees(t).includes(me.id));
   const today = mine.filter(t => t.due_at != null && t.due_at >= now && t.due_at < d1).sort((a, b) => a.due_at - b.due_at);
   const overdue = mine.filter(t => t.due_at != null && t.due_at < now).sort((a, b) => a.due_at - b.due_at);
