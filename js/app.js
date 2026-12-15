@@ -14,6 +14,7 @@ import { taskView } from "./views/task.js";
 import { usersView } from "./views/users.js";
 import { chatView } from "./views/chat.js";
 import { lettersView, letterView, letterEdit, letterPrint } from "./views/letters.js";
+import { reportsLive, reportDays, reportDay } from "./views/reports.js";
 
 export const APP_NAME = "اَمرسا";
 export const ROLE_NAMES = { ceo: "مدیرعامل", manager: "مدیر", secretary: "منشی", member: "کارمند" };
@@ -25,7 +26,7 @@ export const personName = id => (state.people.find(p => p.id === id) || {}).name
 function loginScreen(msg = "") {
   document.title = `ورود · ${APP_NAME}`;
   root.innerHTML = `<main class="login"><form class="card" novalidate>
-    <div class="brand"><div class="brand-mark">ا</div><div><div class="brand-name">${APP_NAME} ${demoBadge()}</div><div class="brand-sub">مدیریت کار تیم‌های سام آرای افق</div></div></div>
+    <div class="brand brand-login"><img class="brand-logo" src="logo.png" alt="سام آرای" width="150" height="173"><div class="brand-name">${APP_NAME} ${demoBadge()}</div><div class="brand-sub">مدیریت کار تیم‌های سام آرای افق</div></div>
     <label class="f" for="u">نام کاربری</label><input class="in" id="u" name="username" dir="ltr" autocomplete="username" autocapitalize="off" spellcheck="false" required>
     <label class="f" for="p">رمز</label><input class="in" id="p" name="password" type="password" dir="ltr" autocomplete="current-password" required>
     <div class="err" role="alert">${esc(msg)}</div>
@@ -51,13 +52,14 @@ const NAV = () => [
   ["#/tasks", "tasks", "وظایف"],
   ["#/letters", "mail", "نامه‌ها"],
   ["#/chat", "chat", "گفتگو"],
+  ["#/reports", "report", "گزارش‌ها"],   // everyone: the server shows a member only themselves
   ...(state.me.is_admin ? [["#/users", "users", "کاربران"]] : []),
 ];
 function shell() {
   const me = state.me;
   root.innerHTML = `<div class="shell">
     <aside class="side" aria-label="منو">
-      <div class="brand"><div class="brand-mark">ا</div><div><div class="brand-name">${APP_NAME} ${demoBadge()}</div><div class="brand-sub">سام آرای افق</div></div></div>
+      <div class="brand"><img class="brand-mark-img" src="brand-mark.png" alt="" width="34" height="34"><div><div class="brand-name">${APP_NAME} ${demoBadge()}</div><div class="brand-sub">سام آرای افق</div></div></div>
       <nav class="nav">${NAV().map(([h, i, t]) => `<a href="${h}" data-nav="${h}">${icon(i)}<span>${t}</span>${i === "tasks" ? '<span class="count" id="navcount" hidden></span>' : i === "chat" ? '<span class="count" id="chatcount" hidden></span>' : i === "mail" ? '<span class="count" id="lettercount" hidden></span>' : ""}</a>`).join("")}</nav>
       <div class="side-foot"><div class="me-chip">${avatar(me.name)}<div><b>${esc(me.name)}</b><span>${ROLE_NAMES[me.role]}${state.team ? " · " + esc(state.team.name) : ""}</span></div></div>
         <button id="pw">تغییر رمز</button><button id="out">خروج</button>${DEMO ? '<button id="reset">از نو (داده‌ی نمایشی)</button>' : ""}</div>
@@ -93,12 +95,12 @@ async function toggleNotes() {
   const box = $("#notes"); if (!box.hidden) { box.hidden = true; return; }
   await refreshNotes();
   box.innerHTML = `<div class="card-h"><h2>اعلان‌ها</h2>${notes.unread ? '<button class="btn ghost small" id="readall">خواندن همه</button>' : ""}</div>
-    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}" data-letter="${n.letter_id || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
+    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}" data-letter="${n.letter_id || ""}" data-day="${n.report_day || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
   box.hidden = false;
   $("#readall", box)?.addEventListener("click", async () => { await api("/api/notifications/read", { method: "POST", body: { all: true } }); box.hidden = true; refreshNotes(); });
   $$("li", box).forEach(li => li.addEventListener("click", async () => {
     await api("/api/notifications/read", { method: "POST", body: { ids: [+li.dataset.id] } }).catch(() => {});
-    box.hidden = true; refreshNotes(); if (li.dataset.task) location.hash = "#/task/" + li.dataset.task; else if (li.dataset.letter) location.hash = "#/letters/" + li.dataset.letter;
+    box.hidden = true; refreshNotes(); if (li.dataset.task) location.hash = "#/task/" + li.dataset.task; else if (li.dataset.letter) location.hash = "#/letters/" + li.dataset.letter; else if (li.dataset.day) location.hash = "#/reports/day/" + li.dataset.day;
   }));
 }
 
@@ -136,6 +138,9 @@ async function route(live) {
     else if (/^\/letters\/edit\/\d+$/.test(path)) await letterEdit(page, +path.split("/")[3], q);
     else if (/^\/letters\/\d+\/print$/.test(path)) await letterPrint(page, +path.split("/")[2]);
     else if (/^\/letters\/\d+$/.test(path)) await letterView(page, +path.split("/")[2]);
+    else if (path === "/reports") await reportsLive(page, q);
+    else if (path === "/reports/days") await reportDays(page, q);
+    else if (/^\/reports\/day\/\d{4}-\d{2}-\d{2}$/.test(path)) await reportDay(page, path.split("/")[3]);
     else if (path === "/chat" || path.startsWith("/chat/")) await chatView(page, +(path.split("/")[2] || 0) || null);
     else if (path === "/users" && state.me.is_admin) await usersView(page);
     else await dashboardView(page);
@@ -150,7 +155,7 @@ async function boot() {
   shell(); route(); refreshNotes(); refreshChat(); refreshLetters(); startLive();
 }
 addEventListener("hashchange", () => route());
-let chatT, letterT;
+let chatT, letterT, reportT;
 // something changed elsewhere: the bell always; the page only if it shows that thing and nobody is typing or in a dialog
 onChange(({ type, data }) => {
   if (!state.me) return;
@@ -165,9 +170,19 @@ onChange(({ type, data }) => {
   const home = location.hash === "" || location.hash === "#/";   // the dashboard shows letter counts too
   if (type === "letter" && !home && (lm ? +lm[1] !== data.id : !location.hash.startsWith("#/letters"))) return;
   if (type === "task" && location.hash.startsWith("#/letters")) return;
-  const busy = document.querySelector("dialog[open]") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  const busy = () => document.querySelector("dialog[open]") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  // reports: the 17:00 record of a day never changes (only its own "snapshot" redraws it); the live page and the dashboard
+  // refetch once after a burst of "report" events (the server already sends them at most every 5 s)
+  const rd = location.hash.match(/^#\/reports\/day\/([\d-]+)/);
+  if (rd) { if (!(type === "report" && data.kind === "snapshot" && data.day === rd[1])) return; }
+  else if (location.hash.startsWith("#/reports/days")) { if (!(type === "report" && data.kind === "snapshot") && type !== "sync") return; }
+  if (type === "report") {
+    if (!rd && !home && !location.hash.startsWith("#/reports")) return;
+    clearTimeout(reportT); const redraw = () => { if (busy()) reportT = setTimeout(redraw, 3000); else route(true); };   // typing: try again later
+    reportT = setTimeout(redraw, 600); return;
+  }
   const m = location.hash.match(/^#\/task\/(\d+)/);
-  if (!busy && (!m || type === "sync" || +m[1] === data.id)) route(true);
+  if (!busy() && (!m || type === "sync" || +m[1] === data.id)) route(true);
 });
 export const today = () => fmtLong(Date.now());
 boot();

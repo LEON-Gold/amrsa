@@ -58,7 +58,8 @@ export async function taskView(page, id) {
 
       <section class="card"><div class="card-h"><h2>گفتگو و سابقه</h2></div><div class="card-b">
         <ul class="feed">${feed.map(x => `<li>${x.html}</li>`).join("")}</ul>
-        <form id="cm" class="cm"><textarea class="in" name="body" rows="2" maxlength="5000" placeholder="نظر یا گزارش بنویس…" aria-label="نظر"></textarea><div class="row"><button class="btn primary small">ارسال</button></div></form>
+        ${t.can.comment ? "" : '<p class="dim">گفتگو در خود نامه است (این کار از ارجاع یک نامه ساخته شده).</p>'}
+        ${!t.can.comment ? "" : `<form id="cm" class="cm"><textarea class="in" name="body" rows="2" maxlength="5000" placeholder="نظر یا گزارش بنویس…" aria-label="نظر"></textarea><div class="row"><button class="btn primary small">ارسال</button></div></form>`}
       </div></section>
     </div>
 
@@ -75,7 +76,7 @@ export async function taskView(page, id) {
 
       <section class="card"><div class="card-h"><h2>پیوست‌ها</h2></div><div class="card-b">
         <ul class="files">${t.files.map(f => `<li>${icon("clip")}<a href="${esc(fileHref(f))}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="dim">${size(f.size)}</span>${t.can.edit || f.uploaded_by === state.me.id ? `<button class="btn ghost small" data-fdel="${f.id}" aria-label="حذف فایل">${icon("x")}</button>` : ""}</li>`).join("") || '<li class="dim">فایلی نیست</li>'}</ul>
-        ${t.can.work ? `<label class="btn small">${icon("clip")} افزودن فایل<input type="file" id="file" hidden></label><div class="dim">${DEMO ? "نسخه نمایشی: تا ۲ مگابایت؛ عکس، PDF، متن" : "تا ۱۰ مگابایت: عکس، PDF، ورد، اکسل، پاورپوینت"}</div>` : ""}
+        ${t.can.work && t.can.comment ? `<label class="btn small">${icon("clip")} افزودن فایل<input type="file" id="file" hidden></label><div class="dim">${DEMO ? "نسخه نمایشی: تا ۲ مگابایت؛ عکس، PDF، متن" : "تا ۱۰ مگابایت: عکس، PDF، ورد، اکسل، پاورپوینت"}</div>` : ""}
       </div></section>
     </aside></div>`;
 
@@ -85,7 +86,7 @@ export async function taskView(page, id) {
   $$("[data-c]", page).forEach(c => c.addEventListener("change", act(() => api(`/api/tasks/${id}/checklist/${c.dataset.c}`, { method: "PATCH", body: { done: c.checked } }))));
   $$("[data-cdel]", page).forEach(b => b.addEventListener("click", act(() => api(`/api/tasks/${id}/checklist/${b.dataset.cdel}`, { method: "DELETE" }))));
   $("#addc", page)?.addEventListener("submit", act(e => { e.preventDefault(); const v = e.target.text.value.trim(); if (v) return api(`/api/tasks/${id}/checklist`, { method: "POST", body: { text: v } }); }));
-  $("#cm", page).addEventListener("submit", act(e => { e.preventDefault(); const v = e.target.body.value.trim(); if (!v) throw new Error("متن نظر خالی است"); return api(`/api/tasks/${id}/comments`, { method: "POST", body: { body: v } }); }));
+  $("#cm", page)?.addEventListener("submit", act(e => { e.preventDefault(); const v = e.target.body.value.trim(); if (!v) throw new Error("متن نظر خالی است"); return api(`/api/tasks/${id}/comments`, { method: "POST", body: { body: v } }); }));
   $("#file", page)?.addEventListener("change", act(async e => {
     const f = e.target.files[0]; if (!f) return;
     if (f.size > 10 << 20) throw new Error("فایل بزرگ‌تر از ۱۰ مگابایت است");

@@ -1,7 +1,7 @@
 // The one place that hears about changes made elsewhere (ADR-008).
 // Server mode: Server-Sent Events from /api/stream (the browser reconnects by itself; on reconnect we re-sync by REST).
 // Demo mode: no server; a timer + tab focus for now (B-7: BroadcastChannel between tabs + a scripted colleague).
-// Views subscribe with onChange(fn); fn gets { type, data } — type "task" / "note" / "sync" / "tick".
+// Views subscribe with onChange(fn); fn gets { type, data } — type "task" / "note" / "letter" / "report" / "sync" / "tick".
 import { DEMO } from "./config.js";
 
 const subs = new Set();
@@ -15,7 +15,7 @@ export function startLive() {
     es = new EventSource("/api/stream");
     let first = true;
     es.addEventListener("hello", () => { if (!first) fire("sync"); first = false; });   // back after a drop: catch up
-    for (const type of ["task", "note", "chat", "letter"]) es.addEventListener(type, e => { try { fire(type, JSON.parse(e.data)); } catch {} });
+    for (const type of ["task", "note", "chat", "letter", "report"]) es.addEventListener(type, e => { try { fire(type, JSON.parse(e.data)); } catch {} });
     es.addEventListener("bye", e => {   // the session ended (logout elsewhere, new password), or newer tabs took this tab's place
       stopLive(); let why = ""; try { why = JSON.parse(e.data).reason; } catch {}
       if (why === "replaced") fire("replaced");

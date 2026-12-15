@@ -5,6 +5,7 @@ import { esc, $$, avatar, icon } from "../ui.js";
 import { fmtLong, fmtDue, fa } from "../jalali.js";
 import { state, setTitle, counts } from "../app.js";
 import { newTask } from "./tasks.js";
+import { dashCard } from "./reports.js";
 
 const hello = () => { const h = (new Date(Date.now() + 3.5 * 3600e3)).getUTCHours(); return h < 12 ? "صبح بخیر" : h < 17 ? "روز بخیر" : "عصر بخیر"; };
 const mini = (list, empty) => list.length ? `<ul class="mini">${list.map(t => `<li data-task="${t.id}">
@@ -15,6 +16,8 @@ export async function dashboardView(page) {
   setTitle("داشبورد", `<button class="btn primary" id="new">${'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'}<span class="hide-phone">وظیفه‌ی تازه</span></button>`);
   document.getElementById("new").onclick = () => newTask(() => dashboardView(page));
   const d = await api("/api/dashboard"), c = d.counts;
+  // CEO and managers: today's report card (R-8); a failed report call only leaves the card out
+  const live = d.scope !== "none" ? await api("/api/reports/live").catch(() => null) : null;
   counts(c.open);
   const followLabel = state.me.role === "secretary" ? "پیگیری کارهای مدیرعامل" : "قابل پیگیری از دیگران";
   page.innerHTML = `
@@ -35,7 +38,9 @@ export async function dashboardView(page) {
       <section class="card"><div class="card-h"><h2>${followLabel}</h2><a class="btn ghost small" href="#/tasks?view=follow">همه</a></div><div class="card-b">
         ${mini(d.follow, "کار بازی پیش کسی نداری")}</div></section>
     </div>
+    ${live ? dashCard(live) : ""}
     ${d.scope !== "none" ? teamBlock(d) : ""}`;
+  $$("[data-go]", page).forEach(li => li.addEventListener("click", () => { location.hash = li.dataset.go; }));
   $$("[data-task]", page).forEach(li => li.addEventListener("click", () => { location.hash = "#/task/" + li.dataset.task; }));
 }
 
