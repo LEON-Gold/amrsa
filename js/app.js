@@ -13,6 +13,7 @@ import { tasksView } from "./views/tasks.js";
 import { taskView } from "./views/task.js";
 import { usersView } from "./views/users.js";
 import { chatView } from "./views/chat.js";
+import { lettersView, letterView, letterEdit, letterPrint } from "./views/letters.js";
 
 export const APP_NAME = "اَمرسا";
 export const ROLE_NAMES = { ceo: "مدیرعامل", manager: "مدیر", secretary: "منشی", member: "کارمند" };
@@ -48,6 +49,7 @@ whenLoggedOut(() => { stopLive(); state.me = null; loginScreen("نشست تما�
 const NAV = () => [
   ["#/", "home", "داشبورد"],
   ["#/tasks", "tasks", "وظایف"],
+  ["#/letters", "mail", "نامه‌ها"],
   ["#/chat", "chat", "گفتگو"],
   ...(state.me.is_admin ? [["#/users", "users", "کاربران"]] : []),
 ];
@@ -56,7 +58,7 @@ function shell() {
   root.innerHTML = `<div class="shell">
     <aside class="side" aria-label="منو">
       <div class="brand"><div class="brand-mark">ا</div><div><div class="brand-name">${APP_NAME} ${demoBadge()}</div><div class="brand-sub">سام آرای افق</div></div></div>
-      <nav class="nav">${NAV().map(([h, i, t]) => `<a href="${h}" data-nav="${h}">${icon(i)}<span>${t}</span>${i === "tasks" ? '<span class="count" id="navcount" hidden></span>' : i === "chat" ? '<span class="count" id="chatcount" hidden></span>' : ""}</a>`).join("")}</nav>
+      <nav class="nav">${NAV().map(([h, i, t]) => `<a href="${h}" data-nav="${h}">${icon(i)}<span>${t}</span>${i === "tasks" ? '<span class="count" id="navcount" hidden></span>' : i === "chat" ? '<span class="count" id="chatcount" hidden></span>' : i === "mail" ? '<span class="count" id="lettercount" hidden></span>' : ""}</a>`).join("")}</nav>
       <div class="side-foot"><div class="me-chip">${avatar(me.name)}<div><b>${esc(me.name)}</b><span>${ROLE_NAMES[me.role]}${state.team ? " · " + esc(state.team.name) : ""}</span></div></div>
         <button id="pw">تغییر رمز</button><button id="out">خروج</button>${DEMO ? '<button id="reset">از نو (داده‌ی نمایشی)</button>' : ""}</div>
     </aside>
@@ -91,12 +93,12 @@ async function toggleNotes() {
   const box = $("#notes"); if (!box.hidden) { box.hidden = true; return; }
   await refreshNotes();
   box.innerHTML = `<div class="card-h"><h2>اعلان‌ها</h2>${notes.unread ? '<button class="btn ghost small" id="readall">خواندن همه</button>' : ""}</div>
-    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
+    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}" data-letter="${n.letter_id || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
   box.hidden = false;
   $("#readall", box)?.addEventListener("click", async () => { await api("/api/notifications/read", { method: "POST", body: { all: true } }); box.hidden = true; refreshNotes(); });
   $$("li", box).forEach(li => li.addEventListener("click", async () => {
     await api("/api/notifications/read", { method: "POST", body: { ids: [+li.dataset.id] } }).catch(() => {});
-    box.hidden = true; refreshNotes(); if (li.dataset.task) location.hash = "#/task/" + li.dataset.task;
+    box.hidden = true; refreshNotes(); if (li.dataset.task) location.hash = "#/task/" + li.dataset.task; else if (li.dataset.letter) location.hash = "#/letters/" + li.dataset.letter;
   }));
 }
 
@@ -110,6 +112,12 @@ export async function refreshChat() {
   const d = $("#dash-chat"); if (d) { d.textContent = Number(state.chatUnread).toLocaleString("fa-IR"); d.closest("a").hidden = !state.chatUnread; }
 }
 addEventListener("amrsa:chat-unread", () => refreshChat());
+// letters: the nav badge = unread letters + letters waiting for my paraph (the dashboard shows both)
+export async function refreshLetters() {
+  let d; try { d = (await api("/api/dashboard")).letters; } catch { return; }
+  state.letters = d; const n = d.attention, c = $("#lettercount");
+  if (c) { c.hidden = !n; c.textContent = Number(n).toLocaleString("fa-IR"); }
+}
 export const counts = n => { const c = $("#navcount"); if (c) { c.hidden = !n; c.textContent = Number(n).toLocaleString("fa-IR"); } };
 
 // live = a refresh because something changed elsewhere: keep the scroll place
@@ -123,6 +131,11 @@ async function route(live) {
     const m = path.match(/^\/task\/(\d+)$/);
     if (m) await taskView(page, +m[1]);
     else if (path === "/tasks") await tasksView(page, q);
+    else if (path === "/letters") await lettersView(page, q);
+    else if (path === "/letters/new") await letterEdit(page, null, q);
+    else if (/^\/letters\/edit\/\d+$/.test(path)) await letterEdit(page, +path.split("/")[3], q);
+    else if (/^\/letters\/\d+\/print$/.test(path)) await letterPrint(page, +path.split("/")[2]);
+    else if (/^\/letters\/\d+$/.test(path)) await letterView(page, +path.split("/")[2]);
     else if (path === "/chat" || path.startsWith("/chat/")) await chatView(page, +(path.split("/")[2] || 0) || null);
     else if (path === "/users" && state.me.is_admin) await usersView(page);
     else await dashboardView(page);
@@ -134,17 +147,24 @@ async function boot() {
   try { const r = await api("/api/me"); state.me = r.user; state.team = r.team; }
   catch (e) { if (e.status === 401 || !state.me) return loginScreen(e.status === 401 ? "" : e.message); }
   await loadPeople();
-  shell(); route(); refreshNotes(); refreshChat(); startLive();
+  shell(); route(); refreshNotes(); refreshChat(); refreshLetters(); startLive();
 }
 addEventListener("hashchange", () => route());
-let chatT;
+let chatT, letterT;
 // something changed elsewhere: the bell always; the page only if it shows that thing and nobody is typing or in a dialog
 onChange(({ type, data }) => {
   if (!state.me) return;
+  if (type === "replaced") return toast("این برگه دیگر خودکار به‌روز نمی‌شود (برگه‌های دیگری باز است). برای به‌روز شدن، صفحه را دوباره باز کن.");
   refreshNotes();
   if (type === "chat" || type === "sync") { clearTimeout(chatT); chatT = setTimeout(refreshChat, 300); }
+  if (type === "letter" || type === "sync") { clearTimeout(letterT); letterT = setTimeout(refreshLetters, 300); }   // the mail badge, on every screen
   if (type === "note" || type === "tick" || type === "chat") return;   // the chat screen applies its own events
   if (location.hash.startsWith("#/chat")) return;
+  if (/^#\/letters\/(new|edit|\d+\/print)/.test(location.hash)) return;   // never re-draw a letter being written or printed
+  const lm = location.hash.match(/^#\/letters\/(\d+)/);
+  const home = location.hash === "" || location.hash === "#/";   // the dashboard shows letter counts too
+  if (type === "letter" && !home && (lm ? +lm[1] !== data.id : !location.hash.startsWith("#/letters"))) return;
+  if (type === "task" && location.hash.startsWith("#/letters")) return;
   const busy = document.querySelector("dialog[open]") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
   const m = location.hash.match(/^#\/task\/(\d+)/);
   if (!busy && (!m || type === "sync" || +m[1] === data.id)) route(true);

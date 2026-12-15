@@ -20,7 +20,8 @@ export async function dashboardView(page) {
   page.innerHTML = `
     <div class="dash-hello"><div><h2>${hello()}، ${esc(state.me.name.split(" ")[0])}</h2><p>${fmtLong(d.now)}</p></div>
       <div class="dash-side"><p class="dim">${c.done_today ? `امروز ${fa(c.done_today)} کار را تمام کرده‌ای` : "امروز هنوز کاری تمام نشده"}</p>
-        <a href="#/chat" class="chat-unread"${state.chatUnread ? "" : " hidden"}>${icon("chat")}<span><b id="dash-chat">${fa(state.chatUnread || 0)}</b> پیام نخوانده</span></a></div></div>
+        <a href="#/chat" class="chat-unread"${state.chatUnread ? "" : " hidden"}>${icon("chat")}<span><b id="dash-chat">${fa(state.chatUnread || 0)}</b> پیام نخوانده</span></a>
+        ${d.letters.unread || d.letters.waiting ? `<a href="#/letters" class="chat-unread">${icon("mail")}<span>${[d.letters.unread ? `<b>${fa(d.letters.unread)}</b> نامه‌ی نخوانده` : "", d.letters.waiting ? `<b>${fa(d.letters.waiting)}</b> منتظر پاراف تو` : ""].filter(Boolean).join(" · ")}</span></a>` : ""}</div></div>
     <div class="stats">
       <a class="card stat today" href="#/tasks?view=mine&group=today"><span class="n">${fa(c.today)}</span><span class="l">کارهای امروز من</span><span class="s">مهلتشان تا آخر امروز است</span></a>
       <a class="card stat late" href="#/tasks?view=mine&group=late"><span class="n">${fa(c.overdue)}</span><span class="l">دارای تأخیر</span><span class="s">مهلتشان گذشته و تمام نشده‌اند</span></a>

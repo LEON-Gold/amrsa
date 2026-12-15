@@ -15,8 +15,11 @@ export function startLive() {
     es = new EventSource("/api/stream");
     let first = true;
     es.addEventListener("hello", () => { if (!first) fire("sync"); first = false; });   // back after a drop: catch up
-    for (const type of ["task", "note", "chat"]) es.addEventListener(type, e => { try { fire(type, JSON.parse(e.data)); } catch {} });
-    es.addEventListener("bye", () => stopLive());   // the session ended (logout elsewhere, new password)
+    for (const type of ["task", "note", "chat", "letter"]) es.addEventListener(type, e => { try { fire(type, JSON.parse(e.data)); } catch {} });
+    es.addEventListener("bye", e => {   // the session ended (logout elsewhere, new password), or newer tabs took this tab's place
+      stopLive(); let why = ""; try { why = JSON.parse(e.data).reason; } catch {}
+      if (why === "replaced") fire("replaced");
+    });
   }
   if (DEMO) {   // the mock tells us itself, and other tabs of this browser tell us through a BroadcastChannel
     const take = ev => ev && fire(ev.type, ev.data);

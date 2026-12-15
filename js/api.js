@@ -2,6 +2,9 @@
 // Every call of the page goes through api() — the seam where demo mode swaps in the in-browser mock (ADR-017).
 import { DEMO } from "./config.js";
 const WORDS = {
+  no_letter: "این نامه پیدا نشد یا دسترسی نداری", already_sent: "این نامه فرستاده شده و دیگر عوض نمی‌شود", no_recipient: "دست‌کم یک گیرنده لازم است",
+  bad_subject: "موضوع نامه را بنویس (تا ۲۰۰ حرف)", bad_body: "متن نامه خیلی بلند است", bad_to: "گیرنده درست نیست (شاید غیرفعال شده)", bad_cc: "رونوشت درست نیست",
+  bad_decision: "تأیید یا عدم تأیید را انتخاب کن", too_many_files: "یک نامه حداکثر ۱۰ پیوست دارد", bad_text: "یادداشت خیلی بلند است", bad_box: "این صندوق وجود ندارد",
   bad_login: "نام کاربری یا رمز درست نیست", too_many: "تلاش زیاد بود؛ کمی بعد دوباره امتحان کن", login: "دوباره وارد شو",
   not_allowed: "اجازه‌ی این کار را نداری", admin_only: "فقط مدیر سامانه", no_task: "این کار پیدا نشد یا دسترسی نداری",
   bad_title: "عنوان را بنویس (تا ۲۰۰ حرف)", bad_assignees: "مسئول انجام را درست انتخاب کن", bad_due: "مهلت درست نیست", bad_remind: "زمان یادآوری درست نیست",

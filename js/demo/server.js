@@ -3,6 +3,8 @@
 // and is made up. test/contract.test.mjs keeps the shapes equal to the real server.
 import { seed } from "./seed.js";
 import { seedChat } from "./seed-chat.js";
+import { seedLetters } from "./seed-letters.js";
+import { searchCopy as faNorm, searchWords as faWords, snippet } from "../fa.js";
 
 const KEY = "amrsa-demo-v1", SKEY = "amrsa-demo-session";
 const TEHRAN = 3.5 * 3600e3, dayStart = t => Math.floor((t + TEHRAN) / 864e5) * 864e5 - TEHRAN;
@@ -12,7 +14,7 @@ const MAX_FILE = 2 << 20;   // localStorage is small: 2 MB per file in the demo 
 
 let db = null;
 // read from localStorage on every call: other tabs of this browser may have changed it
-const load = () => { try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; } if (!db?.users) { db = seed(Date.now()); } if (!db.convs) { seedChat(db, Date.now()); save(); } return db; };
+const load = () => { try { db = JSON.parse(localStorage.getItem(KEY)); } catch { db = null; } if (!db?.users) { db = seed(Date.now()); } if (!db.convs) { seedChat(db, Date.now()); save(); } if (!db.letters) { seedLetters(db, Date.now()); save(); } return db; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { throw err(413, "too_large"); } };
 export const resetDemo = () => { localStorage.removeItem(KEY); localStorage.removeItem(SKEY); db = null; };
 
@@ -61,7 +63,7 @@ function listRow(t) {
     assignees: assignees(t).map(id => ({ id, name: nameOf(id) })), checklist: { total: cl.length, done: cl.filter(c => c.done).length },
     comments: db.comments.filter(c => c.task_id === t.id).length, overdue: t.status !== "done" && t.due_at != null && t.due_at < Date.now() };
 }
-const full = (me, t) => ({ ...listRow(t), description: t.description,
+const full = (me, t) => ({ ...listRow(t), description: t.description, letter_id: t.letter_id ?? null,
   can: { edit: isOwnerOf(me, t), work: isWorker(me, t), comment: true },
   checklist_items: db.checklist.filter(c => c.task_id === t.id).sort((a, b) => a.pos - b.pos || a.id - b.id).map(({ id, text, done, pos }) => ({ id, text, done: !!done, pos })),
   comment_list: db.comments.filter(c => c.task_id === t.id).map(c => ({ id: c.id, user_id: c.user_id, body: c.body, created_at: c.created_at, user_name: nameOf(c.user_id) })),
@@ -124,7 +126,9 @@ on("PATCH", "/api/admin/users/:id", ({ me, body: b, p }) => { admin(me);
   if (b.is_admin !== undefined) { if (u.id === me.id && !b.is_admin) fail(400, "keep_own_admin"); set.is_admin = b.is_admin ? 1 : 0; }
   if (b.active !== undefined) { if (u.id === me.id && !b.active) fail(400, "keep_own_account"); set.active = b.active ? 1 : 0; }
   if (typeof b.password === "string" && b.password) { if (latin(b.password).length < 8) fail(400, "weak_password"); set.password = b.password; }
-  Object.assign(u, set); if ("team_id" in set || "active" in set) syncChat(); return { user: pub(u) };
+  const was = u.role; Object.assign(u, set); if ("team_id" in set || "active" in set) syncChat();
+  if ("role" in set && ["ceo", "manager"].includes(was) && !["ceo", "manager"].includes(set.role)) handOver(u.id);
+  return { user: pub(u) };
 });
 on("POST", "/api/admin/teams", ({ me, body }) => { admin(me);
   const name = str(body.name, 60, "bad_name"); if (db.teams.some(t => t.name === name)) fail(409, "team_exists");
@@ -173,6 +177,8 @@ on("PATCH", "/api/tasks/:id", ({ me, body: b, p }) => {
     if (b.status !== t.status) { set.status = b.status; set.done_at = b.status === "done" ? Date.now() : null;
       if (b.status === "done") set.progress = 100; else if (t.status === "done" && b.progress === undefined) set.progress = 0; } }
   const newWho = b.assignees !== undefined ? (need(owner), activeUsers(b.assignees)) : null;
+  if (newWho && t.letter_id != null) { const old = assignees(t), lt = db.letters.find(x => x.id === t.letter_id);
+    for (const u of newWho) if (!old.includes(u) && !letterVisible(user(u), lt)) fail(400, "letter_hidden"); }
   for (const k of Object.keys(set)) if (k !== "reminded" && k !== "done_at" && set[k] !== t[k]) changed[k] = { from: t[k], to: set[k] };
   Object.assign(t, set); if (Object.keys(set).length) t.updated_at = Date.now();
   if (changed.status) { log(t, me, "status", changed.status); if (set.status === "done") notify([t.created_by, ...assignees(t)], t, "done", `انجام شد: ${t.title}`, me.id); }
@@ -215,16 +221,33 @@ on("POST", "/api/tasks/:id/files", async ({ me, raw, headers, p }) => { const t 
   const f = { id: next("files"), task_id: t.id, name, type, size: raw.size, url, uploaded_by: me.id, created_at: Date.now() }; db.files.push(f);
   log(t, me, "file_add", { name }); return [201, { file: { id: f.id, name, type, size: f.size } }]; });
 on("DELETE", "/api/files/:id", ({ me, p }) => { const f = db.files.find(x => x.id === int(p.id)) || fail(404, "no_file");
+  if (f.letter_id != null) { const l = db.letters.find(x => x.id === f.letter_id); if (!letterVisible(me, l)) fail(404, "no_file");
+    if (l.created_by !== me.id) fail(404, "no_file"); if (l.sent_at) fail(409, "already_sent"); db.files = db.files.filter(x => x !== f); return { ok: true }; }
+  if (f.task_id == null) { const m = db.messages.find(x => x.id === f.message_id); if (!m || m.deleted_at || !memberOf(me.id, m.conversation_id)) fail(404, "no_file"); fail(400, "delete_the_message"); }
   const t = task(me, f.task_id); if (f.uploaded_by !== me.id && !isOwnerOf(me, t)) fail(403, "not_allowed");
   db.files = db.files.filter(x => x !== f); log(t, me, "file_remove", { name: f.name }); return { ok: true }; });
 
 on("GET", "/api/notifications", ({ me }) => { const mine = db.notes.filter(n => n.user_id === me.id);
-  return { items: mine.slice(-50).reverse().map(({ id, task_id, kind, text, at, read_at }) => ({ id, task_id, kind, text, at, read_at })), unread: mine.filter(n => !n.read_at).length }; });
+  return { items: mine.slice(-50).reverse().map(({ id, task_id, letter_id, kind, text, at, read_at }) => ({ id, task_id: task_id ?? null, letter_id: letter_id ?? null, kind, text, at, read_at })), unread: mine.filter(n => !n.read_at).length }; });
 on("POST", "/api/notifications/read", ({ me, body }) => { const ids = body.all ? null : new Set((Array.isArray(body.ids) ? body.ids : []).map(Number));
   for (const n of db.notes) if (n.user_id === me.id && !n.read_at && (!ids || ids.has(n.id))) n.read_at = Date.now(); return { ok: true }; });
 
 // ---- chat: the same rules as server/chat.mjs (members only, groups by CEO/manager, team groups, «اطلاعیه‌ها» CEO only) ----
 const MAX_GROUP = 50, EDIT_WINDOW = 24 * 3600e3;
+// at most 20 chat writes in 10 s per person (in memory, like the server)
+const recent = new Map();
+const throttle = me => { const now = Date.now(), list = (recent.get(me.id) || []).filter(t => now - t < 10e3);
+  if (list.length >= 20) fail(429, "too_fast"); list.push(now); recent.set(me.id, list); };
+// B-36: a demoted manager / CEO hands the groups they made to the CEO (as on the server)
+function handOver(uid) {
+  const ceo = db.users.filter(u => u.role === "ceo" && u.active && u.id !== uid).sort((a, b) => a.is_owner - b.is_owner || a.id - b.id)[0]?.id;   // the real CEO before an owner who is also a CEO
+  for (const c of db.convs.filter(c => c.kind === "group" && c.created_by === uid)) {
+    const mm = memberOf(uid, c.id); if (mm?.role !== "admin") continue; mm.role = "member";
+    if (ceo) { const cm = memberOf(ceo, c.id); if (cm) cm.role = "admin"; else db.members.push({ conversation_id: c.id, user_id: ceo, role: "admin", source: "manual", joined_at: Date.now(), last_read_id: 0, last_read_at: null, muted: 0 }); }
+    else { const rest = db.members.filter(x => x.conversation_id === c.id && x.user_id !== uid); if (rest.length && !rest.some(x => x.role === "admin")) rest.sort((a, b) => a.joined_at - b.joined_at || a.user_id - b.user_id)[0].role = "admin"; }
+    live(c.id, { type: "conversation" });
+  }
+}
 // team groups and «اطلاعیه‌ها» follow teams and accounts (like syncChat on the server)
 function syncChat() {
   const now = Date.now();
@@ -293,6 +316,7 @@ on("POST", "/api/chat/direct", ({ me, body }) => {
   return [201, { conversation: summary(me, c) }];
 });
 on("POST", "/api/chat/groups", ({ me, body }) => {
+  throttle(me);
   if (me.role !== "ceo" && me.role !== "manager") fail(403, "not_allowed");
   const title = str(body.title, 80, "bad_title"), people = chatUsers(body.members ?? []).filter(u => u !== me.id);
   if (people.length + 1 > MAX_GROUP) fail(400, "bad_members");
@@ -304,22 +328,22 @@ on("POST", "/api/chat/groups", ({ me, body }) => {
   return [201, { conversation: summary(me, c) }];
 });
 on("PATCH", "/api/chat/conversations/:id", ({ me, body, p }) => {
-  const c = mineConv(me, int(p.id)), title = str(body.title, 80, "bad_title");
+  throttle(me); const c = mineConv(me, int(p.id)), title = str(body.title, 80, "bad_title");
   if (c.kind !== "group" || !chatAdmin(me, c)) fail(403, "not_allowed");
   c.title = title; sys(c, `${me.name} نام گروه را «${title}» کرد`); live(c.id, { type: "conversation" });
   return { conversation: summary(me, c) };
 });
 on("POST", "/api/chat/conversations/:id/members", ({ me, body, p }) => {
-  const c = mineConv(me, int(p.id));
+  throttle(me); const c = mineConv(me, int(p.id));
   if (!["group", "team"].includes(c.kind)) fail(400, "bad_kind");
   if (!chatAdmin(me, c)) fail(403, "not_allowed");
   const add = chatUsers(body.add ?? []), remove = (Array.isArray(body.remove) ? body.remove : []).map(x => int(x, "bad_members")), removed = [];
   for (const u of add) if (!memberOf(u, c.id)) { db.members.push({ conversation_id: c.id, user_id: u, role: "member", source: "manual", joined_at: Date.now(), last_read_id: 0, last_read_at: null, muted: 0 }); sys(c, `${me.name}، ${nameOf(u)} را به گفتگو افزود`); }
-  if (memberIdsOf(c.id).length > MAX_GROUP) fail(400, "bad_members");
+  if (db.members.filter(m => m.conversation_id === c.id && m.source === "manual").length > MAX_GROUP) fail(400, "bad_members");   // team members don't count
   for (const u of remove) { const m = memberOf(u, c.id); if (!m) continue;
     if (c.kind === "team" && m.source === "team") fail(400, "team_member"); if (u === me.id) fail(400, "use_leave");
     db.members = db.members.filter(x => x !== m); sys(c, `${me.name}، ${nameOf(u)} را از گفتگو برداشت`); removed.push(u); }
-  live(c.id, { type: "conversation" }, removed);
+  live(c.id, { type: "conversation" }); if (removed.length) emit(removed, "chat", { conversation_id: c.id, type: "removed" });
   return { conversation: summary(me, c) };
 });
 on("POST", "/api/chat/conversations/:id/leave", ({ me, p }) => {
@@ -328,6 +352,7 @@ on("POST", "/api/chat/conversations/:id/leave", ({ me, p }) => {
   const rest = db.members.filter(x => x.conversation_id === c.id);
   if (rest.length && !rest.some(x => x.role === "admin")) rest.sort((a, b) => a.joined_at - b.joined_at || a.user_id - b.user_id)[0].role = "admin";
   sys(c, `${me.name} از گفتگو بیرون رفت`);
+  live(c.id, { type: "conversation" }); emit([me.id], "chat", { conversation_id: c.id, type: "removed" });
   return { ok: true };
 });
 on("GET", "/api/chat/conversations/:id/messages", ({ me, p, q }) => {
@@ -340,7 +365,7 @@ on("GET", "/api/chat/conversations/:id/messages", ({ me, p, q }) => {
   return { conversation: summary(me, c), messages: rows.map(messageRow), reads, more: rows.length === limit };
 });
 on("POST", "/api/chat/conversations/:id/messages", ({ me, body, p }) => {
-  const c = mineConv(me, int(p.id)); if (!canPost(me, c)) fail(403, "announce_ceo_only");
+  const c = mineConv(me, int(p.id)); if (!canPost(me, c)) fail(403, "announce_ceo_only"); throttle(me);
   const text = str(body.body, 5000, "bad_message");
   let replyTo = null; if (body.reply_to != null) { replyTo = int(body.reply_to, "bad_reply"); if (!db.messages.some(m => m.id === replyTo && m.conversation_id === c.id)) fail(400, "bad_reply"); }
   const m = messageRow(addMessage(c, me.id, "text", text, replyTo));
@@ -348,7 +373,7 @@ on("POST", "/api/chat/conversations/:id/messages", ({ me, body, p }) => {
   return [201, { message: m }];
 });
 on("POST", "/api/chat/conversations/:id/files", async ({ me, raw, headers, p }) => {
-  const c = mineConv(me, int(p.id)); if (!canPost(me, c)) fail(403, "announce_ceo_only");
+  const c = mineConv(me, int(p.id)); if (!canPost(me, c)) fail(403, "announce_ceo_only"); throttle(me);
   const type = String(headers["Content-Type"] || raw?.type || "").split(";")[0].trim().toLowerCase();
   if (!/^(image\/(jpeg|png|gif|webp)|application\/pdf|text\/plain)$/.test(type)) fail(415, "bad_type");
   let name; try { name = decodeURIComponent(String(headers["X-File-Name"] || "")); } catch { fail(400, "bad_name"); }
@@ -361,7 +386,7 @@ on("POST", "/api/chat/conversations/:id/files", async ({ me, raw, headers, p }) 
   return [201, { message: m }];
 });
 on("PATCH", "/api/chat/messages/:id", ({ me, body, p }) => {
-  const m = db.messages.find(x => x.id === int(p.id)) || fail(404, "no_message"); mineConv(me, m.conversation_id);
+  throttle(me); const m = db.messages.find(x => x.id === int(p.id)) || fail(404, "no_message"); mineConv(me, m.conversation_id);
   if (m.user_id !== me.id || m.kind !== "text" || m.deleted_at) fail(403, "not_allowed");
   if (Date.now() - m.created_at > EDIT_WINDOW) fail(403, "edit_too_late");
   m.body = str(body.body, 5000, "bad_message"); m.edited_at = Date.now();
@@ -397,6 +422,191 @@ function colleague(me, c) {
   act(3500, cc => { const m = messageRow(addMessage(cc, other, "text", REPLIES[cc.last_message_id % REPLIES.length])); live(cc.id, { type: "message", message: m }); });
 }
 
+// ---- letters: the same rules as server/letters.mjs (LETTER_VISIBLE, drafts, frozen after send, paraph, referral, search) ----
+const L_PRI = ["normal", "urgent", "very_urgent"];
+const referralTitle = id => "ارجاع نامه‌ی شماره " + String(id).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const lrecs = id => db.lrec.filter(r => r.letter_id === id).sort((a, b) => ({ to: 0, cc: 1, referral: 2 }[a.kind] - { to: 0, cc: 1, referral: 2 }[b.kind]) || a.added_at - b.added_at || a.user_id - b.user_id);
+const lrow = (me, id) => db.lrec.find(r => r.letter_id === id && r.user_id === me.id);
+function letterVisible(me, l) {
+  if (!l || l.deleted_at) return false;
+  if (l.created_by === me.id) return true;
+  if (!l.sent_at) return false;
+  const who = [l.created_by, ...lrecs(l.id).map(r => r.user_id)];
+  if (lrow(me, l.id) || me.role === "ceo") return true;
+  if (me.role === "manager" && me.team_id != null && who.some(id => user(id)?.team_id === me.team_id)) return true;
+  if (me.role === "secretary" && who.some(id => user(id)?.role === "ceo")) return true;
+  return false;
+}
+const letterOf = (me, id) => { const l = db.letters.find(x => x.id === id); return letterVisible(me, l) ? l : fail(404, "no_letter"); };
+const draftOf = (me, id) => { const l = letterOf(me, id); if (l.created_by !== me.id) fail(404, "no_letter"); if (l.sent_at) fail(409, "already_sent"); return l; };
+const lpeople = (ids, code) => { if (!Array.isArray(ids) || ids.length > 50) fail(400, code);
+  const out = [...new Set(ids.map(x => int(x, code)))]; for (const id of out) if (!user(id)?.active) fail(400, code); return out; };
+const involvesCeo = l => [l.created_by, ...lrecs(l.id).map(r => r.user_id)].some(id => user(id)?.role === "ceo");
+function lcan(me, l) {
+  const r = lrow(me, l.id), open = l.state === "open", sent = !!l.sent_at, mineDraft = !sent && l.created_by === me.id;
+  const actor = !!(sent && open && (me.role === "ceo" || (r && r.kind !== "cc")));
+  return { edit: mineDraft, send: mineDraft, delete: mineDraft, paraph: actor,
+    refer: actor || (sent && open && me.role === "secretary" && involvesCeo(l)),
+    close: sent && open && (l.created_by === me.id || me.role === "ceo"), reopen: sent && !open && (l.created_by === me.id || me.role === "ceo"),
+    archive: sent && !!r, archived: !!r?.archived_at };
+}
+function lfull(me, l) {
+  const c = lcan(me, l), seeReads = l.created_by === me.id || c.paraph;
+  const reply = l.reply_to ? db.letters.find(x => x.id === l.reply_to) : null;
+  return { id: l.id, subject: l.subject, body: l.body, priority: l.priority, state: l.state, created_at: l.created_at, updated_at: l.updated_at,
+    sent_at: l.sent_at, closed_at: l.closed_at, reply_to: reply && letterVisible(me, reply) ? { id: reply.id, subject: reply.subject } : null,
+    sender: { id: l.created_by, name: nameOf(l.created_by) },
+    recipients: lrecs(l.id).map(r => ({ id: r.user_id, name: nameOf(r.user_id), kind: r.kind, added_at: r.added_at, read_at: seeReads ? r.read_at : null })),
+    actions: db.lact.filter(a => a.letter_id === l.id).sort((a, b) => a.id - b.id).map(a => ({ id: a.id, kind: a.kind, decision: a.decision, text: a.text, due_at: a.due_at, at: a.at, task_id: a.task_id,
+      user: { id: a.user_id, name: nameOf(a.user_id), office: user(a.user_id)?.role === "secretary" }, targets: a.targets.map(id => ({ id, name: nameOf(id) })) })),
+    files: db.files.filter(f => f.letter_id === l.id).map(f => ({ id: f.id, name: f.name, type: f.type, size: f.size, uploaded_by: f.uploaded_by, created_at: f.created_at, url: f.url })),
+    can: c };
+}
+function lrowOut(me, l, snip) {
+  const rs = lrecs(l.id), r = rs.find(x => x.user_id === me.id);
+  const waiting = !!(l.sent_at && l.state === "open" && r && r.kind !== "cc" && !db.lact.some(a => a.letter_id === l.id && a.user_id === me.id && a.kind === "paraph" && a.at >= r.added_at));
+  return { id: l.id, subject: l.subject, priority: l.priority, state: l.state, sent_at: l.sent_at, updated_at: l.updated_at,
+    sender: { id: l.created_by, name: nameOf(l.created_by) }, to: rs.filter(x => x.kind === "to").map(x => nameOf(x.user_id)).slice(0, 3), people: rs.length,
+    files: db.files.filter(f => f.letter_id === l.id).length, unread: !!(l.sent_at && r && !r.read_at), waiting, ...(snip !== undefined ? { snippet: snip } : {}) };
+}
+const lnotify = (ids, l, kind, text, except) => { const to = [...new Set(ids)].filter(u => u !== except);
+  for (const u of to) db.notes.push({ id: next("notes"), user_id: u, task_id: null, letter_id: l.id, kind, text, at: Date.now(), read_at: null }); emit(to, "note", { letter_id: l.id, kind }); };
+const lparties = l => [l.created_by, ...lrecs(l.id).map(r => r.user_id)];
+const ltell = (l, kind) => emit(lparties(l), "letter", { id: l.id, kind });
+const lsetRecipients = (id, to, cc) => { db.lrec = db.lrec.filter(r => r.letter_id !== id);
+  for (const u of to) db.lrec.push({ letter_id: id, user_id: u, kind: "to", via_action: null, added_at: Date.now(), read_at: null, archived_at: null });
+  for (const u of cc) if (!to.includes(u)) db.lrec.push({ letter_id: id, user_id: u, kind: "cc", via_action: null, added_at: Date.now(), read_at: null, archived_at: null }); };
+function lfields(b, me, l = null) {
+  const out = {};
+  if (!l || b.subject !== undefined) out.subject = str(b.subject, 200, "bad_subject");
+  if (!l || b.body !== undefined) out.body = optStr(b.body, 20000, "bad_body");
+  if (!l || b.priority !== undefined) { const p = b.priority ?? "normal"; if (!L_PRI.includes(p)) fail(400, "bad_priority"); out.priority = p; }
+  if (!l && b.reply_to != null) out.reply_to = letterOf(me, int(b.reply_to, "bad_reply")).id;
+  if (!l || b.to !== undefined) out.to = lpeople(b.to ?? [], "bad_to").filter(u => u !== me.id);
+  if (!l || b.cc !== undefined) out.cc = lpeople(b.cc ?? [], "bad_cc").filter(u => u !== me.id);
+  return out;
+}
+const lhay = l => faNorm([l.subject, l.body, ...db.lact.filter(a => a.letter_id === l.id).map(a => a.text), nameOf(l.created_by), ...lrecs(l.id).map(r => nameOf(r.user_id))].join(" \n "));
+const lnotes = id => db.lact.filter(a => a.letter_id === id).sort((a, b) => a.id - b.id).map(a => a.text ?? "").join("\n");
+const LBOX = {
+  inbox: (me, l) => l.sent_at && lrow(me, l.id) && !lrow(me, l.id).archived_at,
+  archive: (me, l) => l.sent_at && lrow(me, l.id)?.archived_at,
+  sent: (me, l) => l.sent_at && l.created_by === me.id,
+  drafts: (me, l) => !l.sent_at && l.created_by === me.id,
+  all: (me, l) => !!l.sent_at,
+};
+on("GET", "/api/letters", ({ me, q }) => {
+  const box = q.get("box") || "inbox"; if (!LBOX[box]) fail(400, "bad_box");
+  let rows = db.letters.filter(l => letterVisible(me, l) && LBOX[box](me, l));
+  if (q.get("unread") === "1") rows = rows.filter(l => lrow(me, l.id) && !lrow(me, l.id).read_at);
+  if (q.get("from")) { const f = int(q.get("from"), "bad_from"); rows = rows.filter(l => l.created_by === f); }
+  if (q.get("since")) { const t = time(q.get("since"), "bad_since"); rows = rows.filter(l => (l.sent_at ?? l.updated_at) >= t); }
+  if (q.get("until")) { const t = time(q.get("until"), "bad_until"); rows = rows.filter(l => (l.sent_at ?? l.updated_at) < t); }
+  const st = q.get("state"); if (st) { if (!["open", "closed"].includes(st)) fail(400, "bad_state"); rows = rows.filter(l => l.state === st); }
+  const text = (q.get("q") || "").slice(0, 200);
+  if (text.trim()) {
+    const words = faWords(text); if (!words.length) return { letters: [] };
+    rows = rows.filter(l => { const h = " " + lhay(l).replace(/[^\p{L}\p{N}]+/gu, " "); return words.every(w => h.includes(" " + w)); }).slice(0, 50);
+    return { letters: rows.map(l => lrowOut(me, l, snippet([l.body, l.subject, () => lnotes(l.id)], words))) };
+  }
+  rows.sort((a, b) => (b.sent_at ?? b.updated_at) - (a.sent_at ?? a.updated_at) || b.id - a.id);
+  return { letters: rows.slice(0, 100).map(l => lrowOut(me, l)) };
+});
+on("POST", "/api/letters", ({ me, body }) => {
+  const f = lfields(body, me), now = Date.now();
+  const l = { id: next("letters"), subject: f.subject, body: f.body, priority: f.priority, reply_to: f.reply_to ?? null, created_by: me.id, created_at: now, updated_at: now, sent_at: null, state: "open", closed_at: null, deleted_at: null };
+  db.letters.push(l); lsetRecipients(l.id, f.to, f.cc);
+  return [201, { letter: lfull(me, l) }];
+});
+on("GET", "/api/letters/:id", ({ me, p }) => {
+  const l = letterOf(me, int(p.id)), r = lrow(me, l.id);
+  if (l.sent_at && r && !r.read_at) { r.read_at = Date.now(); emit([l.created_by], "letter", { id: l.id, kind: "read" }); }
+  return { letter: lfull(me, l) };
+});
+on("PATCH", "/api/letters/:id", ({ me, body, p }) => {
+  const l = draftOf(me, int(p.id)), f = lfields(body, me, l);
+  for (const k of ["subject", "body", "priority"]) if (k in f) l[k] = f[k];
+  l.updated_at = Date.now();
+  if ("to" in f || "cc" in f) { const cur = lrecs(l.id); lsetRecipients(l.id, f.to ?? cur.filter(r => r.kind === "to").map(r => r.user_id), f.cc ?? cur.filter(r => r.kind === "cc").map(r => r.user_id)); }
+  return { letter: lfull(me, l) };
+});
+on("DELETE", "/api/letters/:id", ({ me, p }) => { const l = draftOf(me, int(p.id)); l.deleted_at = Date.now(); db.files = db.files.filter(f => f.letter_id !== l.id); return { ok: true }; });
+on("POST", "/api/letters/:id/files", async ({ me, raw, headers, p }) => {
+  const l0 = draftOf(me, int(p.id));
+  const type = String(headers["Content-Type"] || raw?.type || "").split(";")[0].trim().toLowerCase();
+  if (!/^(image\/(jpeg|png|gif|webp)|application\/pdf|text\/plain)$/.test(type)) fail(415, "bad_type");
+  let name; try { name = decodeURIComponent(String(headers["X-File-Name"] || "")); } catch { fail(400, "bad_name"); }
+  name = name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 150); if (!name) fail(400, "bad_name");
+  if (!raw?.size) fail(400, "empty"); if (raw.size > MAX_FILE) fail(413, "too_large");
+  const url = await readFile(raw);
+  const l = draftOf(me, l0.id);
+  if (db.files.filter(f => f.letter_id === l.id).length >= 10) fail(400, "too_many_files");
+  const f = { id: next("files"), task_id: null, message_id: null, letter_id: l.id, name, type, size: raw.size, url, uploaded_by: me.id, created_at: Date.now() };
+  db.files.push(f); l.updated_at = Date.now();
+  return [201, { file: { id: f.id, name, type, size: f.size } }];
+});
+on("POST", "/api/letters/:id/send", ({ me, p }) => {
+  const l = draftOf(me, int(p.id)), rs = lrecs(l.id);
+  if (!rs.some(r => r.kind === "to")) fail(400, "no_recipient");
+  if (rs.some(r => !user(r.user_id)?.active)) fail(400, "bad_to");
+  const now = Date.now(); l.sent_at = now; l.updated_at = now; for (const r of rs) r.added_at = now;
+  lnotify(rs.map(r => r.user_id), l, "letter", `${me.name}: ${l.subject}`, me.id); ltell(l, "new");
+  return { letter: lfull(me, l) };
+});
+on("POST", "/api/letters/:id/paraph", ({ me, body, p }) => {
+  const l = letterOf(me, int(p.id)); if (!lcan(me, l).paraph) fail(403, "not_allowed");
+  if (db.lact.filter(x => x.letter_id === l.id && x.kind === "paraph").length >= 200) fail(400, "too_many_paraphs");
+  if (!["approve", "disapprove"].includes(body.decision)) fail(400, "bad_decision");
+  const text = optStr(body.text, 4000, "bad_text");
+  db.lact.push({ id: next("lact"), letter_id: l.id, user_id: me.id, kind: "paraph", decision: body.decision, text, targets: [], due_at: null, task_id: null, at: Date.now() });
+  l.updated_at = Date.now();
+  lnotify(lparties(l), l, "paraph", `${me.name} ${body.decision === "approve" ? "تأیید کرد" : "تأیید نکرد"}: ${l.subject}`, me.id); ltell(l, "paraph");
+  return [201, { letter: lfull(me, l) }];
+});
+on("POST", "/api/letters/:id/refer", ({ me, body, p }) => {
+  const l = letterOf(me, int(p.id)); if (!lcan(me, l).refer) fail(403, "not_allowed");
+  const targets = lpeople(body.to ?? [], "bad_to").filter(u => u !== me.id); if (!targets.length) fail(400, "bad_to");
+  const text = optStr(body.text, 4000, "bad_text"), due_at = time(body.due_at, "bad_due"), now = Date.now();
+  if (db.lact.filter(x => x.letter_id === l.id && x.kind === "referral").length >= 50) fail(400, "too_many_referrals");
+  const known = new Set(lrecs(l.id).map(r => r.user_id)); if (known.size + targets.filter(u => !known.has(u)).length > 200) fail(400, "too_many_people");
+  const a = { id: next("lact"), letter_id: l.id, user_id: me.id, kind: "referral", decision: null, text, targets, due_at, task_id: null, at: now };
+  db.lact.push(a);
+  const others = lparties(l).filter(u => !targets.includes(u));
+  for (const u of targets) { const r = lrow({ id: u }, l.id);   // already on it: a cc becomes a referral, paraph due again, out of the archive
+    if (r) Object.assign(r, { kind: r.kind === "cc" ? "referral" : r.kind, via_action: a.id, added_at: now, archived_at: null, read_at: null });
+    else db.lrec.push({ letter_id: l.id, user_id: u, kind: "referral", via_action: a.id, added_at: now, read_at: null, archived_at: null }); }
+  if (due_at) {
+    const title = referralTitle(l.id);
+    const t = { id: next("tasks"), title, description: "", status: "todo", priority: l.priority === "normal" ? "normal" : "high", progress: 0, due_at, remind_at: null,
+      created_by: me.id, created_at: now, updated_at: now, done_at: null, deleted_at: null, letter_id: l.id };
+    db.tasks.push(t); for (const u of targets) db.assignees.push({ task_id: t.id, user_id: u });
+    db.events.push({ id: next("events"), task_id: t.id, user_id: me.id, kind: "created", data: { title, assignees: targets, letter_id: l.id }, at: now });
+    a.task_id = t.id; emit([me.id, ...targets], "task", { id: t.id, kind: "created", by: me.id });
+  }
+  l.updated_at = now;
+  lnotify(targets, l, "referral", `${me.name} ارجاع داد: ${l.subject}`, me.id);
+  lnotify(others, l, "referral_info", `${me.name} نامه را ارجاع داد: ${l.subject}`, me.id);
+  ltell(l, "referral");
+  return [201, { letter: lfull(me, l) }];
+});
+const lstate = kind => ({ me, p }) => {
+  const l = letterOf(me, int(p.id)); if (!lcan(me, l)[kind]) fail(403, "not_allowed");
+  db.lact.push({ id: next("lact"), letter_id: l.id, user_id: me.id, kind, decision: null, text: "", targets: [], due_at: null, task_id: null, at: Date.now() });
+  l.state = kind === "close" ? "closed" : "open"; l.closed_at = kind === "close" ? Date.now() : null; l.updated_at = Date.now();
+  lnotify(lparties(l), l, kind, `${me.name} ${kind === "close" ? "نامه را مختومه کرد" : "نامه را دوباره باز کرد"}: ${l.subject}`, me.id); ltell(l, kind);
+  return { letter: lfull(me, l) };
+};
+on("POST", "/api/letters/:id/close", lstate("close"));
+on("POST", "/api/letters/:id/reopen", lstate("reopen"));
+on("POST", "/api/letters/:id/archive", ({ me, body, p }) => {
+  const l = letterOf(me, int(p.id)); if (!lcan(me, l).archive) fail(403, "not_allowed");
+  lrow(me, l.id).archived_at = body.archived === false ? null : Date.now();
+  return { letter: lfull(me, l) };
+});
+const letterCounts = me => { let unread = 0, waiting = 0, attention = 0;
+  for (const l of db.letters) { const r = lrow(me, l.id); if (!r || r.archived_at || !l.sent_at || !letterVisible(me, l)) continue; const x = lrowOut(me, l); if (x.unread) unread++; if (x.waiting) waiting++; if (x.unread || x.waiting) attention++; }
+  return { unread, waiting, attention }; };
+
 on("GET", "/api/dashboard", ({ me }) => {
   const now = Date.now(), d0 = dayStart(now), d1 = d0 + 864e5;
   const brief = t => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, due_at: t.due_at, created_by_name: nameOf(t.created_by), assignees: assignees(t).map(id => ({ id, name: nameOf(id) })) });
@@ -421,7 +631,7 @@ on("GET", "/api/dashboard", ({ me }) => {
   return { now, day_start: d0,
     counts: { today: today.length, overdue: overdue.length, follow: fol.length, follow_overdue: fol.filter(t => t.due_at != null && t.due_at < now).length, done_today: doneToday, open: mine.length },
     today: today.map(brief), overdue: overdue.map(brief), follow: fol.slice(0, 20).map(brief),
-    team, teams, scope: me.role === "ceo" ? "all" : me.role === "manager" && me.team_id ? "team" : "none" };
+    letters: letterCounts(me), team, teams, scope: me.role === "ceo" ? "all" : me.role === "manager" && me.team_id ? "team" : "none" };
 });
 
 // one call, like fetch: { status, data }

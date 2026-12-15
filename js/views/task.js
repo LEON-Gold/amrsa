@@ -42,6 +42,7 @@ export async function taskView(page, id) {
       <section class="card"><div class="card-b">
         <div class="row">${statusPill(t.status)}${t.priority === "high" ? '<span class="pill high">مهم</span>' : ""}${t.overdue ? '<span class="pill late">دارای تأخیر</span>' : ""}</div>
         <h2 class="task-title">${esc(t.title)}</h2>
+        ${t.letter_id ? `<p><a href="#/letters/${t.letter_id}">${icon("mail")} نامه‌ای که این کار از آن ارجاع شده</a></p>` : ""}
         ${t.description ? `<div class="desc">${esc(t.description)}</div>` : '<p class="dim">شرحی ندارد</p>'}
         ${t.can.work ? `<div class="row act">
           ${t.status !== "doing" && t.status !== "done" ? '<button class="btn" data-st="doing">شروع کار</button>' : ""}
