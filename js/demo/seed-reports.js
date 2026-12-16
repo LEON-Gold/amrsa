@@ -22,7 +22,7 @@ export function seedReports(db, now, env = {}) {
       created_by: by, created_at: now, updated_at: now, done_at: null, deleted_at: null, ...x };
     if (t.done_at != null && t.done_at >= now) Object.assign(t, { status: "doing", done_at: null, progress: 60 });   // not finished yet: still open today
     t.progress = t.status === "done" ? 100 : t.progress; t.updated_at = t.done_at ?? t.created_at;
-    db.tasks.push(t); for (const u of to) db.assignees.push({ task_id: id, user_id: u });
+    db.tasks.push(t); for (const u of to) db.assignees.push({ task_id: id, user_id: u, seen_at: t.created_at });
     db.events.push({ id: next("events"), task_id: id, user_id: by, kind: "created", data: { title }, at: t.created_at });
     if (t.status === "done") db.events.push({ id: next("events"), task_id: id, user_id: to[0] ?? by, kind: "status", data: { from: "doing", to: "done" }, at: t.done_at });
     return t;

@@ -15,7 +15,7 @@ export function startLive() {
     es = new EventSource("/api/stream");
     let first = true;
     es.addEventListener("hello", () => { if (!first) fire("sync"); first = false; });   // back after a drop: catch up
-    for (const type of ["task", "note", "chat", "letter", "report", "meta"]) es.addEventListener(type, e => { try { fire(type, JSON.parse(e.data)); } catch {} });
+    for (const type of ["task", "note", "chat", "letter", "report", "meta", "project"]) es.addEventListener(type, e => { try { fire(type, JSON.parse(e.data)); } catch {} });
     es.addEventListener("bye", e => {   // the session ended (logout elsewhere, new password), or newer tabs took this tab's place
       stopLive(); let why = ""; try { why = JSON.parse(e.data).reason; } catch {}
       if (why === "replaced") fire("replaced");

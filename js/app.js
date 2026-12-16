@@ -50,6 +50,7 @@ whenLoggedOut(() => { stopLive(); state.me = null; loginScreen("نشست تما�
 const NAV = () => [
   ["#/", "home", "داشبورد"],
   ["#/tasks", "tasks", "وظایف"],
+  ["#/projects", "project", "پروژه‌ها"],   // 3b
   ["#/letters", "mail", "نامه‌ها"],
   ["#/chat", "chat", "گفتگو"],
   ["#/reports", "report", "گزارش‌ها"],   // everyone: the server shows a member only themselves
@@ -96,12 +97,13 @@ async function toggleNotes() {
   const box = $("#notes"); if (!box.hidden) { box.hidden = true; return; }
   await refreshNotes();
   box.innerHTML = `<div class="card-h"><h2>اعلان‌ها</h2>${notes.unread ? '<button class="btn ghost small" id="readall">خواندن همه</button>' : ""}</div>
-    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}" data-letter="${n.letter_id || ""}" data-day="${n.report_day || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
+    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}" data-letter="${n.letter_id || ""}" data-day="${n.report_day || ""}" data-conv="${n.conversation_id || ""}" data-msg="${n.message_id || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
   box.hidden = false;
   $("#readall", box)?.addEventListener("click", async () => { await api("/api/notifications/read", { method: "POST", body: { all: true } }); box.hidden = true; refreshNotes(); });
   $$("li", box).forEach(li => li.addEventListener("click", async () => {
     await api("/api/notifications/read", { method: "POST", body: { ids: [+li.dataset.id] } }).catch(() => {});
     box.hidden = true; refreshNotes(); if (li.dataset.task) location.hash = "#/task/" + li.dataset.task; else if (li.dataset.letter) location.hash = "#/letters/" + li.dataset.letter; else if (li.dataset.day) location.hash = "#/reports/day/" + li.dataset.day;
+    else if (li.dataset.conv) location.hash = "#/chat/" + li.dataset.conv + (li.dataset.msg ? "?m=" + li.dataset.msg : "");   // 3c: a mention
   }));
 }
 
@@ -128,7 +130,7 @@ async function route(live) {
   if (!state.me) return;
   const y = scrollY;
   const [path, qs] = location.hash.replace(/^#/, "").split("?"), q = new URLSearchParams(qs || "");
-  $$(".nav a").forEach(a => { const h = a.dataset.nav.slice(1); a.classList.toggle("on", h === "/" ? path === "/" || path === "" : path.startsWith(h) || (h === "/tasks" && /^\/(task\/|calendar|done|settings\/tasks)/.test(path))); });
+  $$(".nav a").forEach(a => { const h = a.dataset.nav.slice(1); a.classList.toggle("on", h === "/" ? path === "/" || path === "" : path.startsWith(h) || (h === "/tasks" && /^\/(task\/|calendar|done|settings\/tasks)/.test(path)) || (h === "/chat" && path === "/settings/polls") || (h === "/projects" && path.startsWith("/project/"))); });
   const page = $("#page"); page.innerHTML = ""; $("#notes").hidden = true;
   try {
     const m = path.match(/^\/task\/(\d+)$/);
@@ -138,6 +140,8 @@ async function route(live) {
     else if (path === "/calendar") await (await import("./views/calendar.js")).calendarView(page, q);
     else if (path === "/done") await (await import("./views/done.js")).doneView(page, q);
     else if (path === "/settings/tasks") await (await import("./views/taskmeta.js")).taskMetaView(page, q);
+    else if (path === "/projects") await (await import("./views/projects.js")).projectsView(page, q);   // 3b (tab 3)
+    else if (/^\/project\/\d+$/.test(path)) await (await import("./views/project.js")).projectView(page, +path.split("/")[2], q);
     else if (path === "/letters") await lettersView(page, q);
     else if (path === "/letters/new") await letterEdit(page, null, q);
     else if (/^\/letters\/edit\/\d+$/.test(path)) await letterEdit(page, +path.split("/")[3], q);
@@ -146,7 +150,8 @@ async function route(live) {
     else if (path === "/reports") await reportsLive(page, q);
     else if (path === "/reports/days") await reportDays(page, q);
     else if (/^\/reports\/day\/\d{4}-\d{2}-\d{2}$/.test(path)) await reportDay(page, path.split("/")[3]);
-    else if (path === "/chat" || path.startsWith("/chat/")) await chatView(page, +(path.split("/")[2] || 0) || null);
+    else if (path === "/chat" || path.startsWith("/chat/")) await chatView(page, +(path.split("/")[2] || 0) || null, q);   // 3c: q.get("m") = jump to a message
+    else if (path === "/settings/polls") await (await import("./views/polltemplates.js")).pollTemplatesView(page, q);   // 3c
     else if (path === "/users" && state.me.is_admin) await usersView(page);
     else await dashboardView(page);
   } catch (e) { if (e.status !== 401) page.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
@@ -160,7 +165,7 @@ async function boot() {
   shell(); route(); refreshNotes(); refreshChat(); refreshLetters(); startLive();
 }
 addEventListener("hashchange", () => { document.querySelectorAll("dialog[open]").forEach(d => { d.close(); d.remove(); }); route(); });   // PHONE-QA 3
-let chatT, letterT, reportT;
+let chatT, letterT, reportT, dragT;
 // something changed elsewhere: the bell always; the page only if it shows that thing and nobody is typing or in a dialog
 onChange(({ type, data }) => {
   if (!state.me) return;
@@ -170,14 +175,18 @@ onChange(({ type, data }) => {
   if (type === "letter" || type === "sync") { clearTimeout(letterT); letterT = setTimeout(refreshLetters, 300); }   // the mail badge, on every screen
   if (type === "note" || type === "tick" || type === "chat") return;   // the chat screen applies its own events
   if (location.hash.startsWith("#/chat")) return;
+  if (type === "meta" && data?.kind === "poll_templates") { if (location.hash.startsWith("#/settings/polls") && !document.querySelector("dialog[open]")) route(true); return; }   // 3c
   if (type === "meta" && !/^#\/(tasks|settings\/tasks|calendar|done)/.test(location.hash)) return;   // 3a: labels / categories / templates changed
+  if (type === "project") { const pm = location.hash.match(/^#\/project\/(\d+)/);   // 3b: only the project list or that project's page
+    if (!(location.hash.startsWith("#/projects") || (pm && +pm[1] === data.id))) return; }
   if (/^#\/(task\/\d+\/print)/.test(location.hash)) return;   // never re-draw a sheet being printed
   if (/^#\/letters\/(new|edit|\d+\/print)/.test(location.hash)) return;   // never re-draw a letter being written or printed
   const lm = location.hash.match(/^#\/letters\/(\d+)/);
   const home = location.hash === "" || location.hash === "#/";   // the dashboard shows letter counts too
   if (type === "letter" && !home && (lm ? +lm[1] !== data.id : !location.hash.startsWith("#/letters"))) return;
   if (type === "task" && location.hash.startsWith("#/letters")) return;
-  const busy = () => document.querySelector("dialog[open]") || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  const busy = () => document.querySelector("dialog[open]") || document.querySelector(".bd-root.dragging")   // B-74: never re-draw a board mid-drag
+    || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
   // reports: the 17:00 record of a day never changes (only its own "snapshot" redraws it); the live page and the dashboard
   // refetch once after a burst of "report" events (the server already sends them at most every 5 s)
   const rd = location.hash.match(/^#\/reports\/day\/([\d-]+)/);
@@ -189,7 +198,12 @@ onChange(({ type, data }) => {
     reportT = setTimeout(redraw, 600); return;
   }
   const m = location.hash.match(/^#\/task\/(\d+)/);
-  if (!busy() && (!m || type === "sync" || +m[1] === data.id)) route(true);
+  if (!(!m || type === "sync" || +m[1] === data.id)) return;
+  if (document.querySelector(".bd-root.dragging")) {   // B-74: a card is held — re-draw once it is dropped
+    clearTimeout(dragT); const again = () => { if (document.querySelector(".bd-root.dragging")) dragT = setTimeout(again, 800); else if (!busy()) route(true); };
+    dragT = setTimeout(again, 800); return;
+  }
+  if (!busy()) route(true);
 });
 export const today = () => fmtLong(Date.now());
 boot();

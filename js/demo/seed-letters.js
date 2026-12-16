@@ -1,4 +1,5 @@
 // Made-up letters for the demo: one waiting for the sales manager, one to the CEO with a paraph, one draft.
+import { welcomeLetter } from "./welcome.js";
 // Also adds letters to a demo saved before letters existed.
 export function seedLetters(db, now) {
   if (db.letters) return db;
@@ -17,5 +18,6 @@ export function seedLetters(db, now) {
   db.lrec.find(r => r.letter_id === b.id && r.user_id === U.ceo).read_at = now - 20 * 3600e3;
   db.lact.push({ id: next("lact"), letter_id: b.id, user_id: U.ceo, kind: "paraph", decision: "approve", text: "تأیید شد؛ در جلسه‌ی ماهانه مطرح شود.", targets: [], due_at: null, task_id: null, at: now - 19 * 3600e3 });
   letter("secretary", "هماهنگی جلسه‌ی هیئت‌مدیره", "پیش‌نویس دعوت‌نامه…", ["ceo"], [], 3600e3, false);
+  for (const u of db.users.filter(x => x.active)) welcomeLetter(db, u.id, now - 3 * 864e5);   // 3c: one welcome letter each
   return db;
 }

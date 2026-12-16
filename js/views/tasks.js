@@ -1,30 +1,31 @@
 // Tasks: tabs «کارهای من», «پیگیری از دیگران», «همه» (managers, CEO, secretary), «انجام‌شده»; search; the list grouped by
-// deadline (late, today, tomorrow, later, no deadline); tick to finish; the create dialog.
+// deadline (3c: new, late, today, tomorrow, the day after, later, no deadline); tick to finish; the create dialog.
 import { api } from "../api.js";
 import { esc, $, $$, icon, avatar, toast, dialog } from "../ui.js";
 import { fmtDue, dayStart, fa } from "../jalali.js";
 import { state, setTitle, counts, ROLE_NAMES } from "../app.js";
 import { dueHtml, dueField, REMINDERS, remindAt } from "../datefield.js";
 import { labelChips } from "../labels.js";
-import { loadMeta, metaHtml, wireMeta, fieldError } from "./taskform.js";
+import { loadMeta, metaHtml, wireMeta, fieldError, loadProjects, projectHtml, wireProject } from "./taskform.js";
 
 const STATUS = { todo: "انجام نشده", doing: "در حال انجام", done: "انجام شده" };
 export const statusPill = s => `<span class="pill ${s}">${STATUS[s]}</span>`;
 
 function groupOf(t, now) {
   if (t.status === "done") return "done";
+  if (t.new) return "new";   // 3c: given to me and not opened yet
   if (t.due_at == null) return "none";
   if (t.due_at < now) return "late";
   const d = Math.round((dayStart(t.due_at) - dayStart(now)) / 864e5);
-  return d === 0 ? "today" : d === 1 ? "tomorrow" : "later";
+  return d === 0 ? "today" : d === 1 ? "tomorrow" : d === 2 ? "day2" : "later";
 }
-const GROUPS = [["late", "دارای تأخیر"], ["today", "امروز"], ["tomorrow", "فردا"], ["later", "آینده"], ["none", "بدون مهلت"], ["done", "انجام شده"]];
+const GROUPS = [["new", "جدید"], ["late", "دارای تأخیر"], ["today", "امروز"], ["tomorrow", "فردا"], ["day2", "پس‌فردا"], ["later", "آینده"], ["none", "بدون مهلت"], ["done", "انجام شده"]];
 
 export function taskRow(t, view) {
   const now = Date.now(), who = view === "mine" ? (t.created_by !== state.me.id ? "از " + esc(t.created_by_name) : "") : t.assignees.map(a => esc(a.name)).join("، ");
   return `<li class="ti ${t.status === "done" ? "done" : ""}" data-task="${t.id}">
     <button class="tick" data-tick="${t.id}" aria-label="${t.status === "done" ? "برگرداندن" : "انجام شد"}" title="${t.status === "done" ? "برگرداندن" : "انجام شد"}">${t.status === "done" ? icon("check") : ""}</button>
-    <div class="grow"><div class="t">${t.priority === "high" ? '<span class="pill high">مهم</span> ' : ""}${t.private ? `<span class="dim" title="خصوصی">${icon("lock")}</span> ` : ""}${esc(t.title)}${t.repeat ? ` <span class="dim" title="تکراری">↻</span>` : ""} ${labelChips(t.labels)}</div>
+    <div class="grow"><div class="t">${t.new ? '<span class="pill soon">جدید</span> ' : ""}${t.priority === "high" ? '<span class="pill high">مهم</span> ' : ""}${t.private ? `<span class="dim" title="خصوصی">${icon("lock")}</span> ` : ""}${esc(t.title)}${t.repeat ? ` <span class="dim" title="تکراری">↻</span>` : ""} ${labelChips(t.labels)}</div>
       <div class="meta">${who ? `<span>${who}</span>` : ""}
         ${t.due_at ? `<span class="pill ${t.overdue ? "late" : groupOf(t, now) === "today" ? "soon" : ""}">${icon("clock")} ${fmtDue(t.due_at)}${t.overdue ? " · " + fa(Math.max(1, Math.round((dayStart(now) - dayStart(t.due_at)) / 864e5))) + " روز تأخیر" : ""}</span>` : ""}
         ${t.checklist.total ? `<span>${icon("list")} ${fa(t.checklist.done)}/${fa(t.checklist.total)}</span>` : ""}
@@ -107,19 +108,24 @@ async function drawTrash(page, qq) {
 
 export const newTask = after => newTaskDialog({ after });
 // the new-task dialog; due_at presets the deadline (the calendar's «کار تازه در این روز»)
-export async function newTaskDialog({ due_at = null, after } = {}) {
-  let getDue, getPeople, getMeta;
-  const meta = await loadMeta().catch(() => ({ labels: [], categories: [], templates: [] }));
+// 3b: project_id / list_id / start_at preset the project, its column and the start (the board's «+» and the project page pass them)
+// 3c: title / description pre-fill the form; from_message (a chat message id) is sent with the task (the chat's «ساخت کار»)
+export async function newTaskDialog({ title = "", description = "", from_message = null, due_at = null, project_id = null, list_id = null, start_at = null, after } = {}) {
+  let getDue, getPeople, getMeta, getProject;
+  const [meta, projects] = await Promise.all([loadMeta().catch(() => ({ labels: [], categories: [], templates: [] })), loadProjects()]);
+  const pj = project_id ? { project: { id: project_id, name: projects.find(p => p.id === project_id)?.name ?? "پروژه" }, list_id, start_at } : { start_at };
   dialog({ title: "وظیفه‌ی تازه", ok: "ثبت و ارسال",
-    body: `<label class="f" for="nt-t">عنوان</label><input class="in" id="nt-t" name="title" maxlength="200" required placeholder="مثلاً: بررسی قرارداد پخش">
-      <label class="f" for="nt-d">شرح کامل</label><textarea class="in" id="nt-d" name="description" maxlength="20000" placeholder="هر چه باید بداند تا یادش نرود: جزئیات، قوانین، مدارک…"></textarea>
+    body: `<label class="f" for="nt-t">عنوان</label><input class="in" id="nt-t" name="title" maxlength="200" required placeholder="مثلاً: بررسی قرارداد پخش" value="${esc(String(title).slice(0, 200))}">
+      <label class="f" for="nt-d">شرح کامل</label><textarea class="in" id="nt-d" name="description" maxlength="20000" placeholder="هر چه باید بداند تا یادش نرود: جزئیات، قوانین، مدارک…">${esc(String(description).slice(0, 20000))}</textarea>
+      ${from_message ? '<p class="dim">این کار از یک پیام گفتگو ساخته می‌شود و کارتش در همان گفتگو می‌آید.</p>' : ""}
       <label class="f">مسئول انجام</label>${peopleHtml([state.me.id])}
       <label class="f">مهلت</label>${dueHtml("due", due_at)}
+      ${projectHtml(projects, pj, { fixed: !!project_id })}
       <div class="row"><div class="grow"><label class="f" for="nt-r">یادآوری</label><select class="in" id="nt-r" name="remind">${REMINDERS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></div>
         <div class="grow"><label class="f" for="nt-p">اهمیت</label><select class="in" id="nt-p" name="priority"><option value="normal">عادی</option><option value="high">مهم</option><option value="low">کم</option></select></div></div>
       <label class="f" for="nt-c">چک‌لیست (هر خط یک مورد)</label><textarea class="in" id="nt-c" name="checklist" rows="3" placeholder="اختیاری"></textarea>
       ${metaHtml(meta, {})}`,
-    onOpen: d => { getDue = dueField(d, "due", due_at); getPeople = wirePeople(d, { replaceDefault: true }); getMeta = wireMeta(d, meta, {});
+    onOpen: d => { getDue = dueField(d, "due", due_at); getPeople = wirePeople(d, { replaceDefault: true }); getMeta = wireMeta(d, meta, {}); getProject = wireProject(d, pj);
       $("#tf-tpl", d).addEventListener("change", e => { const tp = meta.templates.find(x => x.id === +e.target.value);   // a template fills an empty title / text
         if (tp?.title && !$("#nt-t", d).value.trim()) $("#nt-t", d).value = tp.title; if (tp?.description && !$("#nt-d", d).value.trim()) $("#nt-d", d).value = tp.description; });
       $("#nt-t", d).focus(); },
@@ -129,10 +135,12 @@ export async function newTaskDialog({ due_at = null, after } = {}) {
       if (!assignees.length) return "دست‌کم یک نفر را برای انجام انتخاب کن";
       if (f.remind.value && !due) return "برای یادآوری، مهلت بگذار";
       const m = getMeta(due); if (m.error) return m.error;
+      const pb = getProject(); if (pb.start_at != null && due != null && pb.start_at > due) return "شروع باید پیش از مهلت باشد";
       if (m.body.remind_every && !f.remind.value) return "برای یادآوری تکراری، زمان یادآوری را هم انتخاب کن";
       let r;
       try { r = await api("/api/tasks", { method: "POST", body: { title: f.title.value, description: f.description.value, assignees, due_at: due,
-        remind_at: remindAt(f.remind.value, due), priority: f.priority.value, checklist: f.checklist.value.split("\n").map(s => s.trim()).filter(Boolean), ...m.body } }); }
+        remind_at: remindAt(f.remind.value, due), priority: f.priority.value, checklist: f.checklist.value.split("\n").map(s => s.trim()).filter(Boolean), ...m.body, ...pb,
+        ...(from_message ? { from_message } : {}) } }); }
       catch (x) { return fieldError(x, meta); }
       toast(assignees.some(a => a !== state.me.id) ? "ثبت شد و برای مسئول فرستاده شد" : "ثبت شد");
       after?.(r.task);

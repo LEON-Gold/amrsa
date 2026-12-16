@@ -45,12 +45,13 @@ export async function lettersView(page, q) {
   await load();
 }
 function row(l, box) {
-  const who = box === "sent" || box === "drafts" ? (l.to.length ? "به " + l.to.map(esc).join("، ") + (l.people > l.to.length ? ` و ${fa(l.people - l.to.length)} نفر دیگر` : "") : "بی‌گیرنده")
+  const out = !l.system && (box === "sent" || box === "drafts");   // 3c: the welcome letter always reads «از اَمرسا»
+  const who = out ? (l.to.length ? "به " + l.to.map(esc).join("، ") + (l.people > l.to.length ? ` و ${fa(l.people - l.to.length)} نفر دیگر` : "") : "بی‌گیرنده")
     : "از " + esc(l.sender.name);
   return `<li class="lt-row${l.unread ? " unread" : ""}" data-letter="${l.id}" tabindex="0" role="link">
-    ${avatar(box === "sent" || box === "drafts" ? (l.to[0] || "?") : l.sender.name)}
+    ${avatar(out ? (l.to[0] || "?") : l.sender.name)}
     <div class="lt-main"><div class="t">${esc(l.subject)}</div>
-      <div class="meta"><span>${who}</span>${priPill(l.priority)}${l.waiting ? '<span class="pill doing">منتظر پاراف تو</span>' : ""}${l.state === "closed" ? '<span class="pill done">مختومه</span>' : ""}${l.files ? `<span>${icon("clip")}${fa(l.files)}</span>` : ""}</div>
+      <div class="meta"><span>${who}</span>${l.system ? '<span class="pill">پیام سامانه</span>' : ""}${priPill(l.priority)}${l.waiting ? '<span class="pill doing">منتظر پاراف تو</span>' : ""}${l.state === "closed" ? '<span class="pill done">مختومه</span>' : ""}${l.files ? `<span>${icon("clip")}${fa(l.files)}</span>` : ""}</div>
       ${l.snippet ? `<div class="lt-snip">${snippet(l.snippet)}</div>` : ""}</div>
     <div class="lt-when dim">${l.sent_at ? ago(l.sent_at) : "ویرایش " + ago(l.updated_at)}</div></li>`;
 }
@@ -60,14 +61,15 @@ export async function letterView(page, id) {
   const { letter: l } = await api("/api/letters/" + id);
   if (!l.sent_at) { location.replace("#/letters/edit/" + id); return; }
   refreshLetters();
-  const c = l.can, isSender = l.sender.id === state.me.id;
+  const sys = !!l.system;   // 3c: the system welcome letter (ADR-026): from «اَمرسا», no paraph / referral / reply / close
+  const c = sys ? { archive: l.can.archive, archived: l.can.archived } : l.can, isSender = !sys && l.sender.id === state.me.id;
   setTitle("نامه", `<a class="btn ghost" href="#/letters/${l.id}/print">${icon("print")}<span class="hide-phone">چاپ</span></a>`);
   const group = k => l.recipients.filter(r => r.kind === k);
   const reads = isSender || c.paraph;   // read times only for the sender and people who act (the server sends none to others)
   const person = r => `<span class="lt-person"${reads ? ` title="${r.read_at ? "خوانده: " + esc(when(r.read_at)) : "هنوز نخوانده"}"` : ""}>${esc(r.name)}${reads ? (r.read_at ? ' <span class="tick seen">✓✓</span>' : ' <span class="tick">✓</span>') : ""}</span>`;
   page.innerHTML = `<article class="card lt-card">
     <header class="lt-head"><h2>${esc(l.subject)}</h2>
-      <div class="meta"><span class="dim">شماره‌ی نامه ${fa(l.id)}</span>${priPill(l.priority)}${l.state === "closed" ? '<span class="pill done">مختومه</span>' : ""}</div></header>
+      <div class="meta"><span class="dim">شماره‌ی نامه ${fa(l.id)}</span>${sys ? '<span class="pill">پیام سامانه</span>' : ""}${priPill(l.priority)}${l.state === "closed" ? '<span class="pill done">مختومه</span>' : ""}</div></header>
     <dl class="lt-meta">
       <dt>از</dt><dd>${esc(l.sender.name)}</dd>
       <dt>به</dt><dd>${group("to").map(person).join("، ")}</dd>
@@ -81,7 +83,7 @@ export async function letterView(page, id) {
     <div class="lt-actions">
       ${c.paraph ? `<button class="btn primary" data-a="paraph">${icon("check")}<span>پاراف</span></button>` : ""}
       ${c.refer ? `<button class="btn" data-a="refer">${icon("follow")}<span>ارجاع</span></button>` : ""}
-      <a class="btn ghost" href="#/letters/new?reply=${l.id}">پاسخ</a>
+      ${sys ? "" : `<a class="btn ghost" href="#/letters/new?reply=${l.id}">پاسخ</a>`}
       ${c.close ? '<button class="btn ghost" data-a="close">مختومه کن</button>' : ""}${c.reopen ? '<button class="btn ghost" data-a="reopen">باز کردن دوباره</button>' : ""}
       ${c.archive ? `<button class="btn ghost" data-a="archive">${c.archived ? "بیرون از بایگانی" : "بایگانی"}</button>` : ""}
     </div></article>

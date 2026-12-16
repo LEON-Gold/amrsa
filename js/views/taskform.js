@@ -119,3 +119,36 @@ export function fieldError(x, meta) {
   const f = meta.templates.flatMap(t => t.fields).find(f => f.key === key), name = f ? `«${f.label}»` : "یک فیلد";
   return x.code === "field_required" ? `${name} را پر کن` : `${name} درست نیست`;
 }
+
+// ---- Phase 3b (T3b-7): a task's project, its list (kanban column) and its start date (the gantt bar's start). API: engineering/API-3b.md
+// my active projects, for the dialog's select (the ones I may add tasks to: member or CEO)
+export const loadProjects = () => api("/api/projects?status=all").then(r => r.projects).catch(() => []);
+const startHtml = v => dueHtml("start", v).replace('data-k="none">بدون مهلت<', 'data-k="none">بی‌تاریخ<');
+// t = the task (or { project, list_id, start_at } for a new one); fixed = the project can't be changed here (opened from a project page)
+export function projectHtml(projects, t = {}, { fixed = false } = {}) {
+  const cur = t.project?.id ?? null, list = [...projects];
+  if (t.project && !list.some(p => p.id === cur)) list.push({ id: cur, name: t.project.name });   // archived, or not shown in the list
+  if (!list.length && !cur) return '<div class="tf-proj" hidden></div>';
+  return `<div class="tf-proj"><div class="row"><div class="grow"><label class="f" for="tf-pj">پروژه</label>
+      <select class="in" id="tf-pj"${fixed ? " disabled" : ""}>${opt("", "بدون پروژه", cur)}${list.map(p => opt(p.id, p.name, cur)).join("")}</select></div>
+    <div class="grow tf-list"><label class="f" for="tf-pl">ستون</label><select class="in" id="tf-pl"></select></div></div>
+    <label class="f">شروع (برای گانت)</label>${startHtml(t.start_at ?? null)}</div>`;
+}
+// wire it; returns get() → { project_id, list_id, start_at } (only what this task may send; nothing when there is no project select)
+export function wireProject(d, t = {}) {
+  const box = $(".tf-proj", d); if (!box || box.hidden) return () => ({});
+  const pj = $("#tf-pj", d), pl = $("#tf-pl", d), getStart = dueField(d, "start", t.start_at ?? null), lists = new Map();
+  const fill = async () => {
+    const pid = +pj.value || null; $(".tf-list", d).hidden = !pid; if (!pid) return;
+    if (!lists.has(pid)) lists.set(pid, await api(`/api/projects/${pid}`).then(r => r.project.lists).catch(() => []));
+    const ls = lists.get(pid), want = pid === (t.project?.id ?? null) ? t.list_id : null;
+    pl.innerHTML = ls.map(l => opt(l.id, l.name, want ?? ls[0]?.id)).join("");
+  };
+  pj.addEventListener("change", fill); fill();
+  return () => {
+    // B-77: saved before the lists arrived (quick «+» on a column) → the preset list, not the first one
+    const project_id = +pj.value || null, start_at = getStart();
+    const list_id = !project_id ? null : +pl.value || (project_id === (t.project?.id ?? null) ? t.list_id ?? null : null);
+    return { project_id, ...(project_id && list_id ? { list_id } : {}), start_at };
+  };
+}

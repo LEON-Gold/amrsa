@@ -1,0 +1,167 @@
+/* 3c chat (amrsa-builder-2): prefix .ch-, tokens from app.css only */
+.ch-compose { position: relative; }
+.chat-room svg, .ch-menu svg, .ch-sdlg svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.room-h .btn svg { width: 18px; height: 18px; }
+.conv-last svg { width: 14px; height: 14px; }
+.ch-lh { display: flex; gap: 4px; align-items: center; padding: 4px 4px 8px; position: sticky; top: -6px; background: var(--surface); z-index: 1; }
+.ch-lsearch { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px;
+  background: var(--sunk); color: var(--ink-3); font: inherit; font-size: 14px; cursor: pointer; text-align: start; }
+.ch-lsearch:hover { border-color: var(--brand); }
+.ch-lh svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.avatar.ch-k-channel { background: var(--doing-soft); color: var(--doing); }
+.avatar.ch-k-help { background: var(--brand-soft); color: var(--brand-text); }
+
+/* a message: quote, forwarded label, mentions, pinned mark, highlight after a jump */
+.msg { -webkit-touch-callout: none; }
+@media (hover: none) { .msg .mb { -webkit-user-select: none; user-select: none; } }
+.msg.ch-wide { max-width: min(86%, 440px); width: 100%; }
+.msg.ch-wide .mb { width: 100%; }
+.ch-fwd { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-3); margin-bottom: 2px; }
+.ch-fwd svg { width: 13px; height: 13px; }
+.ch-quote { display: flex; flex-direction: column; align-items: flex-start; gap: 0; width: 100%; text-align: start; font: inherit; color: inherit; cursor: pointer;
+  background: color-mix(in srgb, var(--brand) 8%, transparent); border: 0; border-inline-start: 3px solid var(--brand); border-radius: 6px; padding: 4px 8px; margin: 2px 0 5px; }
+.ch-quote b { font-size: 12px; color: var(--brand-text); }
+.ch-quote span { font-size: 12.5px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ch-at { color: var(--brand-text); font-weight: 600; }
+.ch-at.me { background: var(--brand-soft); border-radius: 4px; padding: 0 3px; }
+.ch-atme .mb { box-shadow: inset 0 0 0 1px var(--brand); }
+.mb a:not(.mfile):not(.ch-task) { color: var(--brand-text); text-decoration: underline; overflow-wrap: anywhere; }
+.ch-pinned svg { width: 13px; height: 13px; color: var(--ink-3); vertical-align: -2px; }
+.msg .mb { transition: box-shadow .6s; }
+.msg.ch-hl .mb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--soon) 60%, transparent); }
+@media (prefers-reduced-motion: reduce) { .msg .mb { transition: none; } }
+.mmenu { min-width: 32px; min-height: 28px; }
+.ch-newer { margin: 8px auto 0; }
+
+/* pinned bar */
+.ch-pinbar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.ch-pb-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: none; border: 0; border-inline-start: 3px solid var(--brand); padding: 2px 10px; cursor: pointer; font: inherit; color: inherit; text-align: start; min-height: 40px; }
+.ch-pb-go svg { color: var(--brand-text); }
+.ch-pb-t { min-width: 0; display: flex; flex-direction: column; line-height: 1.45; }
+.ch-pb-t b { font-size: 12.5px; color: var(--brand-text); }
+.ch-pb-t span { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-pins { list-style: none; margin: 0; padding: 0; }
+.ch-pins li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.ch-pl { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; background: none; border: 0; padding: 10px 0; text-align: start; font: inherit; color: inherit; cursor: pointer; }
+.ch-pl span { font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* composer: reply bar, mention list, emoji */
+.ch-replybar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--surface); color: var(--brand-text); }
+.ch-rb-t { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; background: none; border: 0; border-inline-start: 3px solid var(--brand); padding: 0 8px; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.ch-rb-t b { font-size: 12.5px; } .ch-rb-t span { font-size: 13px; color: var(--ink-2); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-mention { position: absolute; inset-inline: 12px; bottom: 100%; margin: 0 0 4px; padding: 4px; list-style: none; z-index: 5; max-height: 260px; overflow: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); max-width: 360px; }
+.ch-mention li { display: flex; gap: 10px; align-items: center; padding: 8px 10px; min-height: 44px; border-radius: var(--r-s); cursor: pointer; }
+.ch-mention li.on, .ch-mention li:hover { background: var(--brand-soft); color: var(--brand-ink); }
+.composer .attach { padding-inline: 8px; }
+.ch-emoji { position: fixed; z-index: 1000; width: 320px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-lift); padding: 8px; }
+.ch-emoji-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding-bottom: 6px; }
+.ch-emoji-tabs .chip { flex: none; min-height: 32px; padding: 2px 10px; font-size: 12.5px; }
+.ch-emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; max-height: 220px; overflow: auto; }
+.ch-em { background: none; border: 0; border-radius: 8px; font-size: 22px; line-height: 1; min-height: 38px; cursor: pointer; padding: 0; }
+.ch-em:hover, .ch-em:focus-visible { background: var(--sunk); }
+
+/* the message menu: a popover on wide screens, a bottom sheet on a phone */
+dialog.ch-menu { position: fixed; margin: 0; width: 250px; max-height: calc(100dvh - 16px); padding: 6px; border-radius: var(--r); overflow: auto; }
+dialog.ch-menu::backdrop { background: color-mix(in srgb, var(--backdrop) 40%, transparent); }
+.ch-menu-p { font-size: 12.5px; color: var(--ink-3); padding: 6px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-mi { display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: 0; border-radius: var(--r-s); padding: 10px; min-height: 44px; font: inherit; font-size: 14.5px; color: var(--ink); cursor: pointer; text-align: start; }
+.ch-mi:hover, .ch-mi:focus-visible { background: var(--sunk); outline: none; }
+.ch-mi svg { color: var(--ink-2); }
+.ch-mi.danger, .ch-mi.danger svg { color: var(--late); }
+@media (max-width: 860px) {
+  dialog.ch-menu { inset: auto 0 0 0; width: 100%; max-width: 100%; border-radius: 16px 16px 0 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+  dialog.ch-menu::backdrop { background: var(--backdrop); }
+  .ch-mi { min-height: 48px; font-size: 15.5px; }
+  .ch-emoji { inset: auto 0 0 0; width: 100%; border-radius: 16px 16px 0 0; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .ch-emoji-grid { grid-template-columns: repeat(8, 1fr); max-height: 40dvh; }
+  .ch-em { min-height: 44px; font-size: 24px; }
+  .ch-mention { inset-inline: 8px; max-width: none; }
+  .room-h { padding: 10px 10px; gap: 6px; }
+}
+
+/* polls */
+.ch-poll { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ch-poll-h { display: flex; flex-direction: column; line-height: 1.6; }
+.ch-poll-h b { font-size: 15px; overflow-wrap: anywhere; } .ch-poll-h .dim { font-size: 12px; }
+.ch-pos { display: flex; flex-direction: column; gap: 6px; }
+.ch-po { position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 10px; min-height: 44px; border: 1px solid var(--line); border-radius: var(--r-s);
+  background: var(--surface); cursor: pointer; overflow: hidden; isolation: isolate; }
+.ch-po.off { cursor: default; }
+.ch-po.on { border-color: var(--brand); }
+.ch-po input { width: 18px; height: 18px; accent-color: var(--brand); flex: none; margin: 0; }
+.ch-po-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ch-po-n { font-size: 12.5px; color: var(--ink-2); font-weight: 600; }
+.ch-po-bar { position: absolute; inset-block: 0; inset-inline-start: 0; width: var(--w); background: var(--brand-soft); z-index: -1; transition: width .3s; }
+.ch-po.on .ch-po-bar { background: color-mix(in srgb, var(--brand) 22%, var(--surface)); }
+.ch-poll-f { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ch-poll-f .dim { font-size: 12px; flex: 1 1 100%; }
+.ch-opts { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.ch-opt { display: flex; gap: 6px; align-items: center; }
+.ch-vo { margin: 10px 0; } .ch-vo-p { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.ch-vo .chip { cursor: default; min-height: 28px; }
+.ch-poll-q { font-weight: 600; margin: 0 0 6px; }
+
+/* task cards */
+.ch-note { margin-bottom: 6px; }
+.ch-task { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-inline-start: 3px solid var(--doing); border-radius: var(--r-s); background: var(--surface); color: var(--ink); text-decoration: none; }
+.ch-task:hover { border-color: var(--doing); }
+.ch-task-k { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--doing); font-weight: 600; }
+.ch-task-k svg { width: 14px; height: 14px; }
+.ch-task b { overflow-wrap: anywhere; }
+.ch-task-m { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
+.ch-task-m svg { width: 13px; height: 13px; vertical-align: -2px; }
+.ch-task-p { display: block; height: 5px; border-radius: 99px; background: var(--sunk); overflow: hidden; }
+.ch-task-p i { display: block; height: 100%; width: var(--w); background: var(--doing); }
+.ch-task-a { font-size: 12.5px; }
+.ch-task.gone { flex-direction: row; align-items: center; gap: 8px; color: var(--ink-3); border-inline-start-color: var(--line); font-size: 13.5px; }
+
+/* the help room: cards, not bubbles */
+.ch-helproom #mlist { display: flex; flex-direction: column; gap: 10px; max-width: 640px; margin: 0 auto; }
+.ch-help { background: var(--surface); border: 1px solid var(--line); border-inline-start: 3px solid var(--brand); border-radius: var(--r); padding: 12px 14px; line-height: 1.9; overflow-wrap: anywhere; box-shadow: var(--shadow); }
+.ch-help > .dim { display: block; font-size: 11.5px; margin-top: 4px; }
+.ch-helproom .day { margin: 4px 0; }
+
+/* search */
+dialog.ch-sdlg { width: min(680px, calc(100vw - 24px)); height: min(720px, calc(100dvh - 40px)); }
+dialog.ch-sdlg > form { display: flex; flex-direction: column; height: 100%; }
+.ch-sf { padding: 0 18px 10px; border-bottom: 1px solid var(--line); }
+.ch-sf-x { margin-top: 6px; }
+.ch-sr-wrap { flex: 1; overflow: auto; padding: 6px 10px 14px; }
+.ch-srs { list-style: none; margin: 0; padding: 0; }
+.ch-sr { display: flex; flex-direction: column; gap: 3px; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 10px 8px; min-height: 48px; text-align: start; font: inherit; color: inherit; cursor: pointer; border-radius: var(--r-s); }
+.ch-sr:hover, .ch-sr:focus-visible { background: var(--sunk); }
+.ch-sr-h { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; align-items: baseline; }
+.ch-sr-h b { color: var(--brand-text); }
+.ch-sr-b { font-size: 14px; overflow-wrap: anywhere; display: flex; gap: 6px; align-items: flex-start; }
+.ch-sr-b svg { width: 15px; height: 15px; margin-top: 4px; color: var(--ink-3); }
+.ch-sr mark { background: var(--soon-soft); color: inherit; border-radius: 3px; padding: 0 1px; }
+@media (max-width: 860px) {
+  dialog.ch-sdlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .ch-sf { padding: 0 12px 10px; }
+}
+
+/* brand2 polish: my bubble in brand blue, readable quotes / links inside it, phone composer (no input zoom, 44 px controls) */
+.chat-room .msg.mine .mb { background: var(--brand); color: var(--on-brand); border-color: transparent; }
+.chat-room .msg.mine .mb a:not(.mfile):not(.ch-task) { color: inherit; }
+.chat-room .msg.mine .mfile, .chat-room .msg.mine .mfile small { color: inherit; }
+.chat-room .msg.mine .mfile small { opacity: .8; }
+.chat-room .msg.mine .ch-quote { background: color-mix(in srgb, var(--on-brand) 16%, transparent); border-inline-start-color: currentColor; }
+.chat-room .msg.mine .ch-quote b, .chat-room .msg.mine .ch-quote span { color: inherit; }
+.chat-room .msg.mine .ch-quote span { opacity: .85; }
+.chat-room .msg.mine .ch-at { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.chat-room .msg.mine .ch-at.me { background: color-mix(in srgb, var(--on-brand) 20%, transparent); }
+.chat-room .msg.mine .ch-fwd { color: inherit; opacity: .85; }
+.chat-room .msg.mine.ch-atme .mb { box-shadow: none; }
+/* a poll or task card I sent stays a card (surface + brand edge): a form inside a solid blue bubble reads as a wall of colour */
+.chat-room .msg.mine.ch-wide .mb { background: var(--surface); color: var(--ink); border-color: var(--brand-line); }
+.mb { line-height: 1.75; }
+.ch-pinbar { background: color-mix(in srgb, var(--brand) 6%, var(--surface)); }
+.ch-po.on { box-shadow: inset 0 0 0 1px var(--brand); }
+.ch-po-n { font-variant-numeric: tabular-nums; }
+@media (max-width: 860px) {
+  .composer textarea { font-size: 16px; }
+  .composer .btn { min-height: 44px; min-width: 44px; }
+  .ch-replybar .btn, .ch-pinbar .btn { min-height: 44px; min-width: 44px; }
+  .mmenu { min-width: 44px; min-height: 36px; }
+}
