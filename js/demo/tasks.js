@@ -7,6 +7,8 @@ import { fireRules, overdueRules } from "./projects.js";
 import { dirty } from "./reporting.js";
 
 // ---- tasks: the same rules as server/tasks.mjs ----
+// 3d: minute files and note images are deleted by their own module (minutes.js, notes.js)
+export const fileHooks = { del: () => fail(404, "no_file") };
 export const assignees = t => db.assignees.filter(a => a.task_id === t.id).map(a => a.user_id);
 export function visible(me, t) {
   if (!t || t.deleted_at) return false;
@@ -64,6 +66,7 @@ function listRow(t, me) {
 }
 export const full = (me, t, h = hidden(me, t), tk = talk(me, t) && !h, tpl = db.templates.find(x => x.id === t.template_id)) => ({ ...listRow(t, me), description: h ? "" : t.description, letter_id: t.letter_id ?? null,
   from_message: chatHook.link(me, t.from_message_id ?? null),   // 3c
+  minute_id: t.minute_id ?? null,   // 3d
   remind_every: t.remind_every ?? null, template: tpl ? { id: tpl.id, name: tpl.name, fields: tpl.fields } : null, fields: h ? {} : t.fields || {},
   can: { edit: isOwnerOf(me, t), work: isWorker(me, t), comment: tk },
   checklist_items: h ? [] : db.checklist.filter(c => c.task_id === t.id).sort((a, b) => a.pos - b.pos || a.id - b.id).map(({ id, text, done, pos }) => ({ id, text, done: !!done, pos })),
@@ -276,12 +279,13 @@ export function routes() {
   on("DELETE", "/api/files/:id", ({ me, p }) => { const f = db.files.find(x => x.id === int(p.id)) || fail(404, "no_file");
     if (f.letter_id != null) { const l = db.letters.find(x => x.id === f.letter_id); if (!letterVisible(me, l)) fail(404, "no_file");
       if (l.created_by !== me.id) fail(404, "no_file"); if (l.sent_at) fail(409, "already_sent"); db.files = db.files.filter(x => x !== f); return { ok: true }; }
+    if (f.minute_id != null || f.note_id != null) return fileHooks.del(me, f);   // 3d: set by minutes.js / notes.js
     if (f.task_id == null) { const m = db.messages.find(x => x.id === f.message_id); if (!m || m.deleted_at || !memberOf(me.id, m.conversation_id)) fail(404, "no_file"); fail(400, "delete_the_message"); }
     const t = task(me, f.task_id); if (f.uploaded_by !== me.id && !isOwnerOf(me, t)) fail(403, "not_allowed");
     db.files = db.files.filter(x => x !== f); log(t, me, "file_remove", { name: f.name }); return { ok: true }; });
 
   on("GET", "/api/notifications", ({ me }) => { const mine = db.notes.filter(n => n.user_id === me.id);
-    return { items: mine.slice(-50).reverse().map(({ id, task_id, letter_id, report_day, conversation_id, message_id, kind, text, at, read_at }) => ({ id, task_id: task_id ?? null, letter_id: letter_id ?? null, report_day: report_day ?? null, conversation_id: conversation_id ?? null, message_id: message_id ?? null, kind, text, at, read_at })), unread: mine.filter(n => !n.read_at).length }; });
+    return { items: mine.slice(-50).reverse().map(({ id, task_id, letter_id, report_day, conversation_id, message_id, minute_id, kind, text, at, read_at }) => ({ id, task_id: task_id ?? null, letter_id: letter_id ?? null, report_day: report_day ?? null, conversation_id: conversation_id ?? null, message_id: message_id ?? null, minute_id: minute_id ?? null, kind, text, at, read_at })), unread: mine.filter(n => !n.read_at).length }; });
   on("POST", "/api/notifications/read", ({ me, body }) => { const ids = body.all ? null : new Set((Array.isArray(body.ids) ? body.ids : []).map(Number));
     for (const n of db.notes) if (n.user_id === me.id && !n.read_at && (!ids || ids.has(n.id))) n.read_at = Date.now(); return { ok: true }; });
 }

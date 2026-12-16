@@ -53,6 +53,8 @@ const NAV = () => [
   ["#/projects", "project", "پروژه‌ها"],   // 3b
   ["#/letters", "mail", "نامه‌ها"],
   ["#/chat", "chat", "گفتگو"],
+  ["#/minutes", "minutes", "صورتجلسه‌ها", "desk"],   // 3d (desk: not in the phone bottom bar; phones reach it from the dashboard, chat and the bell)
+  ["#/notes", "note", "یادداشت‌ها", "desk"],   // 3d
   ["#/reports", "report", "گزارش‌ها"],   // everyone: the server shows a member only themselves
   ...(state.me.is_admin ? [["#/users", "users", "کاربران"]] : []),
 ];
@@ -61,7 +63,7 @@ function shell() {
   root.innerHTML = `<div class="shell">
     <aside class="side" aria-label="منو">
       <div class="brand"><img class="brand-mark-img" src="brand-mark.png" alt="" width="34" height="34"><div><div class="brand-name">${APP_NAME} ${demoBadge()}</div><div class="brand-sub">سام آرای افق</div></div></div>
-      <nav class="nav">${NAV().map(([h, i, t]) => `<a href="${h}" data-nav="${h}">${icon(i)}<span>${t}</span>${i === "tasks" ? '<span class="count" id="navcount" hidden></span>' : i === "chat" ? '<span class="count" id="chatcount" hidden></span>' : i === "mail" ? '<span class="count" id="lettercount" hidden></span>' : ""}</a>`).join("")}</nav>
+      <nav class="nav">${NAV().map(([h, i, t, x]) => `<a href="${h}" data-nav="${h}"${x ? ` class="${x}"` : ""}>${icon(i)}<span>${t}</span>${i === "tasks" ? '<span class="count" id="navcount" hidden></span>' : i === "chat" ? '<span class="count" id="chatcount" hidden></span>' : i === "mail" ? '<span class="count" id="lettercount" hidden></span>' : ""}</a>`).join("")}</nav>
       <div class="side-foot"><div class="me-chip">${avatar(me.name)}<div><b>${esc(me.name)}</b><span>${ROLE_NAMES[me.role]}${state.team ? " · " + esc(state.team.name) : ""}</span></div></div>
         <button id="pw">تغییر رمز</button><button id="out">خروج</button>${DEMO ? '<button id="reset">از نو (داده‌ی نمایشی)</button>' : ""}</div>
     </aside>
@@ -97,12 +99,13 @@ async function toggleNotes() {
   const box = $("#notes"); if (!box.hidden) { box.hidden = true; return; }
   await refreshNotes();
   box.innerHTML = `<div class="card-h"><h2>اعلان‌ها</h2>${notes.unread ? '<button class="btn ghost small" id="readall">خواندن همه</button>' : ""}</div>
-    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}" data-letter="${n.letter_id || ""}" data-day="${n.report_day || ""}" data-conv="${n.conversation_id || ""}" data-msg="${n.message_id || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
+    ${notes.items.length ? `<ul>${notes.items.map(n => `<li class="${n.read_at ? "" : "unread"}" data-id="${n.id}" data-task="${n.task_id || ""}" data-letter="${n.letter_id || ""}" data-day="${n.report_day || ""}" data-conv="${n.conversation_id || ""}" data-msg="${n.message_id || ""}" data-minute="${n.minute_id || ""}">${esc(n.text)}<div class="dim">${ago(n.at)}</div></li>`).join("")}</ul>` : '<div class="empty">اعلانی نیست</div>'}`;
   box.hidden = false;
   $("#readall", box)?.addEventListener("click", async () => { await api("/api/notifications/read", { method: "POST", body: { all: true } }); box.hidden = true; refreshNotes(); });
   $$("li", box).forEach(li => li.addEventListener("click", async () => {
     await api("/api/notifications/read", { method: "POST", body: { ids: [+li.dataset.id] } }).catch(() => {});
     box.hidden = true; refreshNotes(); if (li.dataset.task) location.hash = "#/task/" + li.dataset.task; else if (li.dataset.letter) location.hash = "#/letters/" + li.dataset.letter; else if (li.dataset.day) location.hash = "#/reports/day/" + li.dataset.day;
+    else if (li.dataset.minute) location.hash = "#/minutes/" + li.dataset.minute;   // 3d: sign a minute
     else if (li.dataset.conv) location.hash = "#/chat/" + li.dataset.conv + (li.dataset.msg ? "?m=" + li.dataset.msg : "");   // 3c: a mention
   }));
 }
@@ -151,6 +154,10 @@ async function route(live) {
     else if (path === "/reports/days") await reportDays(page, q);
     else if (/^\/reports\/day\/\d{4}-\d{2}-\d{2}$/.test(path)) await reportDay(page, path.split("/")[3]);
     else if (path === "/chat" || path.startsWith("/chat/")) await chatView(page, +(path.split("/")[2] || 0) || null, q);   // 3c: q.get("m") = jump to a message
+    else if (path === "/minutes") await (await import("./views/minutes.js")).minutesView(page, q);   // 3d
+    else if (path === "/minutes/new" || /^\/minutes\/\d+$/.test(path)) await (await import("./views/minutes.js")).minuteView(page, path === "/minutes/new" ? "new" : +path.split("/")[2], q);
+    else if (/^\/minutes\/\d+\/print$/.test(path)) await (await import("./views/minuteprint.js")).minutePrint(page, +path.split("/")[2]);
+    else if (path === "/notes") await (await import("./views/notes.js")).notesView(page, q);   // 3d
     else if (path === "/settings/polls") await (await import("./views/polltemplates.js")).pollTemplatesView(page, q);   // 3c
     else if (path === "/users" && state.me.is_admin) await usersView(page);
     else await dashboardView(page);
@@ -166,6 +173,7 @@ async function boot() {
 }
 addEventListener("hashchange", () => { document.querySelectorAll("dialog[open]").forEach(d => { d.close(); d.remove(); }); route(); });   // PHONE-QA 3
 let chatT, letterT, reportT, dragT;
+const home0 = () => location.hash === "" || location.hash === "#/";
 // something changed elsewhere: the bell always; the page only if it shows that thing and nobody is typing or in a dialog
 onChange(({ type, data }) => {
   if (!state.me) return;
@@ -179,6 +187,9 @@ onChange(({ type, data }) => {
   if (type === "meta" && !/^#\/(tasks|settings\/tasks|calendar|done)/.test(location.hash)) return;   // 3a: labels / categories / templates changed
   if (type === "project") { const pm = location.hash.match(/^#\/project\/(\d+)/);   // 3b: only the project list or that project's page
     if (!(location.hash.startsWith("#/projects") || (pm && +pm[1] === data.id))) return; }
+  if (type === "notes" && !location.hash.startsWith("#/notes") && !home0()) return;   // 3d: my notes (the page or the dashboard shortcut)
+  if (/^#\/minutes/.test(location.hash) && document.querySelector(".mn-ed.dirty")) return;   // 3d: an unsaved minute editor
+  if (type === "minute") { const mm = location.hash.match(/^#\/minutes\/(\d+)/); if (!(location.hash === "#/minutes" || location.hash.startsWith("#/minutes?") || (mm && +mm[1] === data.id && !/\/print/.test(location.hash)))) return; }
   if (/^#\/(task\/\d+\/print)/.test(location.hash)) return;   // never re-draw a sheet being printed
   if (/^#\/letters\/(new|edit|\d+\/print)/.test(location.hash)) return;   // never re-draw a letter being written or printed
   const lm = location.hash.match(/^#\/letters\/(\d+)/);

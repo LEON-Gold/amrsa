@@ -1,0 +1,171 @@
+/* 3d «یادداشت‌های من» (#/notes) and the dashboard notes card. Linked from index.html after app.css.
+   Note colours are the shared --lb-* label tokens (light + dark); pink is the one colour app.css lacks, so its pair lives here.
+   Prefix nt- everywhere: app.css already owns `.notes` (the bell panel). No inline styles (CSP). */
+:root { --nt-pink: #9b2f6b; --nt-pink-bg: #fbe6f1; }
+@media (prefers-color-scheme: dark) { :root { --nt-pink: #f2a6cc; --nt-pink-bg: #3a1a2c; } }
+
+/* colour = two variables every surface below reads */
+.nt-c-default { --nt-bg: var(--surface); --nt-ac: var(--line-strong); }
+.nt-c-red { --nt-bg: var(--lb-red-bg); --nt-ac: var(--lb-red); } .nt-c-orange { --nt-bg: var(--lb-orange-bg); --nt-ac: var(--lb-orange); }
+.nt-c-yellow { --nt-bg: var(--lb-yellow-bg); --nt-ac: var(--lb-yellow); } .nt-c-green { --nt-bg: var(--lb-green-bg); --nt-ac: var(--lb-green); }
+.nt-c-teal { --nt-bg: var(--lb-teal-bg); --nt-ac: var(--lb-teal); } .nt-c-blue { --nt-bg: var(--lb-blue-bg); --nt-ac: var(--lb-blue); }
+.nt-c-purple { --nt-bg: var(--lb-purple-bg); --nt-ac: var(--lb-purple); } .nt-c-pink { --nt-bg: var(--nt-pink-bg); --nt-ac: var(--nt-pink); }
+.nt-c-gray { --nt-bg: var(--lb-gray-bg); --nt-ac: var(--lb-gray); }
+
+.nt svg, .nt-dlg svg, .nt-dash svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* ---- top: tabs + search, label filter ---- */
+.nt { max-width: 1280px; }
+.nt-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.nt-tabs { margin-bottom: 0; flex: 1 1 auto; min-width: 0; }
+.nt-tabs svg { width: 18px; height: 18px; }
+.nt-search { position: relative; flex: 0 1 300px; display: block; }
+.nt-search svg { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
+.nt-search .in { padding-inline-start: 40px; }
+.nt-labels { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+.nt-labels .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-block: 2px; }
+.nt-labels .chip { min-height: 36px; white-space: nowrap; }
+.nt-lh { color: var(--ink-3); display: inline-flex; }
+
+/* ---- quick add ---- */
+.nt-quick { max-width: 620px; margin: 0 auto 22px; padding: 8px 10px; display: grid; grid-template-columns: 1fr auto; gap: 4px 6px; align-items: start; background: var(--nt-bg, var(--surface)); }
+.nt-quick.open { box-shadow: var(--shadow-lift); }
+.nt-quick .in { border-color: transparent; background: transparent; box-shadow: none; resize: none; grid-column: 1; }
+.nt-quick .in:focus { border-color: transparent; box-shadow: none; }
+.nt-quick .nt-qt { font-weight: 700; }
+.nt-quick textarea.nt-qb { min-height: 44px; line-height: 1.7; resize: none; }
+.nt-quick.open textarea.nt-qb { min-height: 72px; }
+.nt-qtools { grid-column: 2; grid-row: 1; display: flex; gap: 2px; align-items: flex-start; }
+.nt-qitems { grid-column: 1; list-style: none; margin: 0; padding: 0; }
+.nt-qr { display: flex; align-items: center; gap: 4px; }
+.nt-box { width: 18px; height: 18px; border: 2px solid var(--ink-3); border-radius: 5px; flex: none; margin-inline-start: 8px; }
+.nt-qmore { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); padding-top: 8px; }
+.nt-qbtns { display: flex; gap: 6px; margin-inline-start: auto; }
+
+/* ---- icon buttons (44px targets) ---- */
+.nt-a { width: var(--tap); height: var(--tap); flex: none; display: inline-grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--ink-2); cursor: pointer; padding: 0; }
+.nt-a:disabled { opacity: .35; cursor: default; }
+.nt-a.on, .nt-a[aria-pressed="true"] { color: var(--brand-text); background: color-mix(in srgb, var(--brand) 14%, transparent); }
+.nt-a.danger { color: var(--late); }
+.nt-a:focus-visible { outline: none; box-shadow: var(--focus); }
+@media (hover: hover) { .nt-a:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); } }
+
+/* ---- colour swatches ---- */
+.nt-sws { display: flex; flex-wrap: wrap; gap: 2px; }
+.nt-sw { width: var(--tap); height: var(--tap); border: 0; background: none; padding: 0; cursor: pointer; display: grid; place-items: center; position: relative; color: var(--ink); }
+.nt-sw::before { content: ""; width: 30px; height: 30px; border-radius: 50%; background: var(--nt-bg); border: 2px solid var(--nt-ac); grid-area: 1 / 1; }
+.nt-sw.nt-c-default::before { border-style: dashed; }
+.nt-sw svg { grid-area: 1 / 1; width: 16px; height: 16px; stroke: var(--nt-ac); stroke-width: 3; fill: none; position: relative; }
+.nt-sw.nt-c-default svg { stroke: var(--ink-2); }
+.nt-sw.on::before { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--brand); }
+.nt-sw:focus-visible { outline: none; } .nt-sw:focus-visible::before { box-shadow: var(--focus); }
+
+/* ---- the grid: n columns (js), one on phones ---- */
+.nt-sec { font-size: 12.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .02em; margin: 6px 4px 8px; }
+.nt-grid { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 22px; }
+.nt-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.nt-card { position: relative; background: var(--nt-bg); border: 1px solid color-mix(in srgb, var(--nt-ac) 35%, var(--line)); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; cursor: pointer; display: flex; flex-direction: column; min-width: 0; }
+.nt-card.nt-c-default { border-color: var(--line); }
+.nt-card.in-trash { cursor: default; }
+.nt-card.pinned { border-color: color-mix(in srgb, var(--nt-ac) 55%, var(--line)); }
+@media (hover: hover) { .nt-card:not(.in-trash):hover { box-shadow: var(--shadow-lift); } }
+@media (prefers-reduced-motion: no-preference) { .nt-card { transition: box-shadow var(--dur), transform var(--dur) var(--ease); } .nt-card:active:not(.in-trash) { transform: scale(.995); } }
+.nt-in { padding: 14px 16px 4px; display: grid; gap: 8px; min-width: 0; }
+.nt-t { font-size: 16px; font-weight: 700; padding-inline-end: 36px; overflow-wrap: anywhere; }
+.nt-b { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: 14.5px; line-height: 1.8;
+  display: -webkit-box; -webkit-line-clamp: 12; -webkit-box-orient: vertical; overflow: hidden; }
+.nt-t + .nt-b { color: var(--ink-2); }
+.nt-in > :first-child:not(.nt-pin), .nt-pin + * { padding-inline-end: 36px; }
+.nt-pin { position: absolute; top: 4px; inset-inline-end: 4px; width: var(--tap); height: var(--tap); border: 0; background: none; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; opacity: .55; }
+.nt-pin.on { color: var(--brand-text); opacity: 1; } .nt-pin.on svg { fill: currentColor; }
+.nt-imgs + .nt-in .nt-pin { top: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); opacity: 1; }
+.nt-pin:focus-visible { outline: none; box-shadow: var(--focus); opacity: 1; }
+@media (hover: hover) { .nt-card:hover .nt-pin { opacity: 1; } .nt-pin:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); } }
+.nt-imgs + .nt-in { position: static; }
+.nt-imgs { display: grid; gap: 2px; position: relative; }
+.nt-imgs.n2, .nt-imgs.n3, .nt-imgs.n4 { grid-template-columns: 1fr 1fr; }
+.nt-imgs.n3 img:first-child { grid-column: 1 / -1; }
+.nt-imgs img { width: 100%; height: 100%; max-height: 240px; min-height: 90px; object-fit: cover; display: block; background: var(--sunk); }
+.nt-imgs.n1 img { max-height: 320px; }
+.nt-more { position: absolute; inset-inline-start: 0; bottom: 0; width: calc(50% - 1px); height: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 55%, transparent); color: var(--surface); font-weight: 800; font-size: 18px; }
+
+/* checklist on a card: tick right there */
+.nt-items { list-style: none; margin: 0; padding: 0; display: grid; }
+.nt-it { display: flex; gap: 10px; align-items: flex-start; min-height: 36px; padding: 6px 0; cursor: pointer; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.nt-it input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--brand); flex: none; cursor: pointer; }
+.nt-it.done span { color: var(--ink-3); text-decoration: line-through; }
+.nt-prog { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
+.nt-bar { flex: 0 0 64px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
+.nt-bar i { display: block; height: 100%; background: var(--ok); border-radius: 3px; width: 0; }
+.nt-bar .w1 { width: 10%; } .nt-bar .w2 { width: 20%; } .nt-bar .w3 { width: 30%; } .nt-bar .w4 { width: 40%; } .nt-bar .w5 { width: 50%; }
+.nt-bar .w6 { width: 60%; } .nt-bar .w7 { width: 70%; } .nt-bar .w8 { width: 80%; } .nt-bar .w9 { width: 90%; } .nt-bar .w10 { width: 100%; }
+.nt-tags, .nt-lbls { display: flex; flex-wrap: wrap; gap: 6px; }
+.nt-tag { font-size: 12px; font-weight: 600; padding: 1px 10px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-when { font-size: 12px; color: var(--ink-3); }
+.nt-acts { display: flex; gap: 0; padding: 0 6px 4px; justify-content: flex-start; }
+.nt-acts .nt-a { width: 40px; height: var(--tap); border-radius: var(--r-s); }
+@media (hover: hover) and (min-width: 861px) { .nt-acts { opacity: .6; } .nt-card:hover .nt-acts, .nt-card:focus-within .nt-acts { opacity: 1; } }
+.nt-pop { padding: 4px 8px 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); cursor: default; }
+
+/* trash note + empty states */
+.nt-trashbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; padding: 10px 16px; margin-bottom: 16px; }
+.nt-trashbar p { margin: 0; color: var(--ink-2); font-size: 14px; }
+.nt-empty { display: grid; justify-items: center; gap: 10px; padding: 56px 16px; max-width: 460px; margin: 0 auto; }
+.nt-empty svg { width: 56px; height: 56px; stroke-width: 1.2; color: var(--brand-text); opacity: .7; }
+.nt-empty p { margin: 0; line-height: 1.9; }
+
+/* ---- the edit dialog ---- */
+.nt-dlg .dlg-b { padding-top: 0; }
+.nt-ed { background: var(--nt-bg); margin: 0 -20px; padding: 14px 20px 6px; display: grid; gap: 10px; }
+.nt-ed .in { background: color-mix(in srgb, var(--field) 70%, transparent); }
+.nt-ed-t { font-weight: 700; font-size: 17px; }
+.nt-ed-b { resize: vertical; min-height: 120px; line-height: 1.8; }
+.nt-ed-sec { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); }
+.nt-ed-h { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 13.5px; color: var(--ink-2); }
+.nt-ed-h .dim { margin-inline-start: auto; font-weight: 500; }
+.nt-ed-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.nt-er { display: flex; align-items: center; gap: 2px; }
+.nt-er .in { flex: 1; min-width: 0; min-height: 40px; padding: 6px 10px; }
+.nt-er.done .in { color: var(--ink-3); text-decoration: line-through; }
+.nt-er .nt-a { width: 38px; }
+.nt-ck { width: 36px; height: var(--tap); display: grid; place-items: center; flex: none; cursor: pointer; }
+.nt-ck input { width: 20px; height: 20px; accent-color: var(--brand); margin: 0; cursor: pointer; }
+.nt-lbl { display: inline-flex; align-items: center; gap: 2px; padding-inline-start: 12px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-ink); font-size: 13px; font-weight: 600; max-width: 100%; }
+.nt-lbl button { width: 34px; height: 34px; border: 0; background: none; color: inherit; display: grid; place-items: center; cursor: pointer; border-radius: 50%; }
+.nt-lbl button svg { width: 15px; height: 15px; }
+.nt-addl { flex-wrap: nowrap; gap: 8px; }
+.nt-ed-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.nt-ed-pin { padding: 0; min-height: var(--tap); cursor: pointer; }
+.nt-file { cursor: pointer; }
+.nt-ed-acts .dim { margin-inline-end: auto; }
+.nt-ed-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.nt-ed-imgs figure { margin: 0; position: relative; border-radius: var(--r-s); overflow: hidden; background: var(--sunk); aspect-ratio: 1; }
+.nt-ed-imgs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.nt-ed-imgs .nt-a { position: absolute; top: 2px; inset-inline-end: 2px; width: 36px; height: 36px; background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--ink); }
+
+/* ---- dashboard card ---- */
+.nt-dash { margin-top: 16px; }
+.nt-dq { display: flex; gap: 8px; margin-bottom: 12px; }
+.nt-dq .btn { min-height: 44px; }
+.nt-dl { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.nt-dn { position: relative; display: grid; gap: 2px; padding: 10px 14px; min-height: 64px; border-radius: var(--r-s); background: var(--nt-bg); border: 1px solid color-mix(in srgb, var(--nt-ac) 35%, var(--line)); color: var(--ink); }
+.nt-dn.nt-c-default { background: var(--sunk); border-color: var(--line); }
+.nt-dn b { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline-end: 22px; }
+.nt-dsub { font-size: 13px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.nt-dwhen { font-size: 11.5px; color: var(--ink-3); }
+.nt-dpin { position: absolute; top: 10px; inset-inline-end: 10px; color: var(--brand-text); }
+.nt-dash .nt-dpin svg { width: 16px; height: 16px; fill: currentColor; }
+@media (hover: hover) { .nt-dn:hover { box-shadow: var(--shadow-lift); } }
+
+/* ---- phone ---- */
+@media (max-width: 860px) {
+  .nt-top { gap: 8px; }
+  .nt-tabs { flex-basis: 100%; }
+  .nt-search { flex: 1 1 100%; }
+  .nt-quick { margin-bottom: 16px; }
+  .nt-grid, .nt-col { gap: 10px; }
+  .nt-dl { grid-template-columns: 1fr; }
+  .nt-ed-acts .dim { flex-basis: 100%; }
+  .nt-er { gap: 0; } .nt-er .nt-a { width: 32px; } .nt-ck { width: 32px; }   /* still 44px tall: the row is the tap target height */
+  .nt-ed { margin: 0 -16px; padding-inline: 16px; }
+}

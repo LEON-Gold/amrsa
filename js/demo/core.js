@@ -25,6 +25,7 @@ export const load = () => { try { db = JSON.parse(localStorage.getItem(KEY)); } 
   if (!db.polls) { db.polls = []; db.pollOptions = []; db.pollVotes = []; db.pollTemplates = []; db.mentions = [];   // 3c (once, like migration 9)
     for (const a of db.assignees) if (a.seen_at === undefined) a.seen_at = db.tasks.find(t => t.id === a.task_id)?.created_at ?? 0;
     welcomeAll(db); }
+  if (!db.minutes) { db.minutes = []; db.mpeople = []; db.mdecisions = []; db.mevents = []; db.mynotes = []; }   // 3d (like migration 10)
   if (fresh) { busyAll(db, Date.now()); save(); }
   for (const x of db.snapTasks || []) if (x.private == null) x.private = 0;
   for (const t of db.tasks) if (t.weight == null) Object.assign(t, { category_id: null, weight: 1, private: 0, repeat: null, repeat_of: null, remind_every: null, template_id: null, fields: {} });

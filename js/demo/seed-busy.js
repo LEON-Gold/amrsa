@@ -3,8 +3,9 @@
 // no prices, figures or outside claims. The contract test seeds with seed.js etc. directly, so none of this reaches it.
 import { DEFAULT_LISTS } from "../projectrules.js";
 import { dayKey } from "./reports.js";
+import { seedMinutes } from "./seed-minutes.js";
 
-export const SEED_V = 2;   // bump to reseed demos already saved in a browser
+export const SEED_V = 3;   // bump to reseed demos already saved in a browser
 const H = 3600e3, D = 864e5, M = 60e3, TEHRAN = 3.5 * H;
 const nx = (db, k) => (db.seq[k] = (db.seq[k] || 0) + 1);
 const ids = db => Object.fromEntries(db.users.map(u => [u.username, u.id]));
@@ -135,6 +136,7 @@ export function busyAll(db, now) {
   button(move, "انجام شد", "green", [{ do: "status", status: "done" }]);
 
   busyMore(db, now, { U, d0, at, me, L, task, projects: { web, move, hire, train, contracts } });
+  seedMinutes(db, now, { U, at, task });   // 3d: minutes (with their decision tasks) and the owner's notes
 }
 
 // ---- the rest: tasks off the projects, chat, letters ----

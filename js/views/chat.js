@@ -479,7 +479,7 @@ function menuFor(id, anchor, ev) {
     c.can.pin && (m.pinned_at ? ["unpin", "pin", "برداشتن سنجاق"] : ["pin", "pin", "سنجاق کردن"]),
     ["task", "tasks", "ساخت کار از این پیام"],
     c.can.poll && hasText && ["poll", "poll", "ساخت نظرسنجی از این پیام"],
-    ["minutes", "report", "صورتجلسه", true],   // 3d hooks in here (API-3c «Minutes from a message»)
+    c.can.post && c.kind !== "help" && ["minutes", "report", "صورتجلسه از این گفتگو"],   // 3d: a new minute for this room, its members as attendees
     canEdit && ["edit", "edit", "ویرایش"],
     (mine || c.can.admin) && ["del", "x", "حذف پیام"],
   ].filter(Boolean);
@@ -529,6 +529,10 @@ async function act(a, m) {
     return newTaskDialog({ title: text.split("\n")[0].slice(0, 200), description: text, from_message: m.id });
   }
   if (a === "poll") return makePoll(m);
+  if (a === "minutes") {   // 3d: minutes.js reads the seed once (the message text becomes the agenda) and adds the room's members
+    try { sessionStorage.setItem("amrsa:minute-seed", JSON.stringify({ room: c.id, text: m.kind === "file" && m.file ? m.file.name : String(m.body || "") })); } catch {}
+    location.hash = `#/minutes/new?room=${c.id}`; return;
+  }
   if (a === "edit") return dialog({ title: "ویرایش پیام", ok: "ذخیره", body: `<textarea class="in" name="body" rows="4" maxlength="5000">${esc(m.body)}</textarea>`,
     onOk: async f => { replace((await api(`/api/chat/messages/${m.id}`, { method: "PATCH", body: { body: f.body.value } })).message); } });
   if (a === "del" && await confirmBox("حذف پیام", m.poll ? "این نظرسنجی بسته و پیامش برای همه «حذف شد» نشان داده می‌شود." : "این پیام برای همه «حذف شد» نشان داده می‌شود.", "حذف")) {

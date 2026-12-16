@@ -110,7 +110,7 @@ export const newTask = after => newTaskDialog({ after });
 // the new-task dialog; due_at presets the deadline (the calendar's «کار تازه در این روز»)
 // 3b: project_id / list_id / start_at preset the project, its column and the start (the board's «+» and the project page pass them)
 // 3c: title / description pre-fill the form; from_message (a chat message id) is sent with the task (the chat's «ساخت کار»)
-export async function newTaskDialog({ title = "", description = "", from_message = null, due_at = null, project_id = null, list_id = null, start_at = null, after } = {}) {
+export async function newTaskDialog({ title = "", description = "", from_message = null, due_at = null, project_id = null, list_id = null, start_at = null, assignees: preset = null, after } = {}) {   // 3d: assignees preset (a minute decision)
   let getDue, getPeople, getMeta, getProject;
   const [meta, projects] = await Promise.all([loadMeta().catch(() => ({ labels: [], categories: [], templates: [] })), loadProjects()]);
   const pj = project_id ? { project: { id: project_id, name: projects.find(p => p.id === project_id)?.name ?? "پروژه" }, list_id, start_at } : { start_at };
@@ -118,7 +118,7 @@ export async function newTaskDialog({ title = "", description = "", from_message
     body: `<label class="f" for="nt-t">عنوان</label><input class="in" id="nt-t" name="title" maxlength="200" required placeholder="مثلاً: بررسی قرارداد پخش" value="${esc(String(title).slice(0, 200))}">
       <label class="f" for="nt-d">شرح کامل</label><textarea class="in" id="nt-d" name="description" maxlength="20000" placeholder="هر چه باید بداند تا یادش نرود: جزئیات، قوانین، مدارک…">${esc(String(description).slice(0, 20000))}</textarea>
       ${from_message ? '<p class="dim">این کار از یک پیام گفتگو ساخته می‌شود و کارتش در همان گفتگو می‌آید.</p>' : ""}
-      <label class="f">مسئول انجام</label>${peopleHtml([state.me.id])}
+      <label class="f">مسئول انجام</label>${peopleHtml(Array.isArray(preset) && preset.length ? preset : [state.me.id])}
       <label class="f">مهلت</label>${dueHtml("due", due_at)}
       ${projectHtml(projects, pj, { fixed: !!project_id })}
       <div class="row"><div class="grow"><label class="f" for="nt-r">یادآوری</label><select class="in" id="nt-r" name="remind">${REMINDERS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></div>

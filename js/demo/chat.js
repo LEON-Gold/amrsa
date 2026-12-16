@@ -42,7 +42,7 @@ const memberIdsOf = cid => db.members.filter(m => m.conversation_id === cid).map
 export const chatAdmin = (me, c) => { const k = kindOf(c);
   return k === "group" || k === "channel" ? memberOf(me.id, c.id)?.role === "admin"
     : k === "team" ? me.role === "ceo" || (me.role === "manager" && me.team_id === c.team_id) : k === "announce" ? me.role === "ceo" : false; };
-const canPost = (me, c) => { const k = kindOf(c); return k === "help" ? false : k === "announce" ? me.role === "ceo" : k === "channel" ? chatAdmin(me, c) : true; };
+export const canPost = (me, c) => { const k = kindOf(c); return k === "help" ? false : k === "announce" ? me.role === "ceo" : k === "channel" ? chatAdmin(me, c) : true; };
 const postOrFail = (me, c) => { const k = kindOf(c); if (k === "help") fail(400, "help_room"); if (!canPost(me, c)) fail(403, k === "announce" ? "announce_ceo_only" : "not_allowed"); };
 const canPin = (me, c) => { const k = kindOf(c); return k === "help" ? false : k === "direct" ? true : chatAdmin(me, c); };
 export const canPoll = (me, c) => !["direct", "help"].includes(kindOf(c)) && canPost(me, c);

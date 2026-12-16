@@ -14,10 +14,12 @@ import { routes as reporting } from "./reporting.js";
 import { routes as taskmeta } from "./taskmeta.js";
 import { routes as projects } from "./projects.js";
 import { routes as dashboard } from "./dashboard.js";
+import { routes as minutes } from "./minutes.js";
+import { routes as notes } from "./notes.js";
 export { configure, resetDemo } from "./core.js";
 export { snapshotNow } from "./reporting.js";
 
-for (const add of [people, tasks, chat, letters, reporting, taskmeta, projects, dashboard]) add();
+for (const add of [people, tasks, chat, letters, reporting, taskmeta, projects, dashboard, minutes, notes]) add();   // 3d: minutes, notes
 
 // one call, like fetch: { status, data }
 export async function handle(path, { method = "GET", body, raw, headers = {} } = {}) {
